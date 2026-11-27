@@ -21,7 +21,7 @@ that exact status into the "share a document with the bot first" explainer.
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from ..services import chat_store, settings_store
+from ..services import chat_engine_store, chat_store, settings_store
 from ..services.auth import Principal, resolve_principal
 from .kb import count_public_documents
 
@@ -83,7 +83,9 @@ async def put_config(body: ChatConfigBody, principal: Principal = Depends(_bot_e
     # Verbatim from admin.py's put_chat_config: autopilot answers the public with no human in
     # between, and a KB with nothing published would refuse every customer question — so the
     # write is refused with a 409 naming the missing thing rather than silently downgraded.
-    if body.autopilot_enabled and not await count_public_documents(principal.client_id):
+    # A workspace answered by another engine (Briano) has that engine's knowledge base instead.
+    if (body.autopilot_enabled and not await count_public_documents(principal.client_id)
+            and not await chat_engine_store.answers_elsewhere(principal.client_id)):
         raise HTTPException(
             status_code=409,
             detail="Cannot enable autopilot: this tenant has no public knowledge-base "

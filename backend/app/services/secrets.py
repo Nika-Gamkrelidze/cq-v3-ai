@@ -168,6 +168,8 @@ _KEY_COLUMNS = (
     ("tenant_ai_configs", "api_key"),
     ("tenant_ai_overrides", "api_key_enc"),
     ("ai_connections", "api_key_enc"),
+    # A workspace's answer-engine token (Briano), saved before SECRETS_KEY was set.
+    ("chat_engines", "token_enc"),
 )
 
 

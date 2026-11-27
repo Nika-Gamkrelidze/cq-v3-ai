@@ -35,9 +35,12 @@ and the routers; the engine is given its config and its history and hands back e
 is exactly one read from `app_settings` — the autopilot kill switch in `run_answer`, which is
 cached for 5 s, acquires and releases its connection before any model call, and lives here
 rather than in the router on purpose: a brake that a future route can forget to pull is not a
-brake. The rule that actually matters — never hold a pool connection across an LLM or
-embedding await — remains true by construction.
+brake. The one other exception is a workspace on another answer engine (Briano): its
+per-conversation thread is read and written by `chat_engine.answer`, each statement on its own
+short connection, never held across the engine's wait. The rule that actually matters — never
+hold a pool connection across an LLM or embedding await — remains true by construction.
 """
+import asyncio
 import dataclasses
 import logging
 import time
@@ -45,7 +48,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from . import chat_prompts, chat_safety, llm, settings_store
+from . import chat_engine, chat_prompts, chat_safety, llm, settings_store
 from .retrieval import retrieve_ranked, unavailable_ranked
 
 log = logging.getLogger("cq")
@@ -113,6 +116,9 @@ REASON_WEAK_MATCH = "weak_match"      # the gate passed, but the customer's own 
                                       # follow-up window match — and the turn was not answered
                                       # from the documents
 REASON_RISKY = "risky"                # handoff: triage saw an emergency or an advice request
+REASON_ENGINE = "engine"              # another answer engine (chat_engines) wrote the reply; CQ's
+                                      # documents were not read. Failures are `engine_<code>`
+                                      # (chat_engine.py / briano.py), e.g. engine_timeout.
 REASON_RELATED_NOT_IN_KB = "related_not_in_kb"   # handoff: an in-field question the documents
                                                  # do not answer, under the kb_only policy
 
@@ -161,6 +167,10 @@ class ChatContext:
     # The chat bot's own model (`config.chat_llm_model` / `settings.chat_model`), passed to every
     # call this engine makes; llm swaps it in only on our own Anthropic connection.
     chat_model: str | None = None
+    # The workspace's other answer engine for the public bot (`chat_engine_store.load_active`:
+    # name, URLs, opened token, settings, error), loaded by the router for autopilot turns only.
+    # None = CQ's own pipeline.
+    engine: dict | None = None
 
 
 def _cfg(cfg: dict, key: str):
@@ -624,6 +634,8 @@ SCOPE_CUTOFF = "cutoff"          # past the off-topic cut-off: built-in copy, no
 SCOPE_REFUSAL = "refusal"        # the zero-token refusal (nothing published to read)
 SCOPE_ESCALATION = "escalation"  # the customer asked for a person / tripped a marker
 SCOPE_OFF = "off"                # kill switch or autopilot disabled
+SCOPE_ENGINE = "engine"          # another answer engine replied (scope.engine names it); never a
+                                 # CQ knowledge-base gap, so curation leaves it alone
 
 KIND_BUSINESS = chat_prompts.KIND_BUSINESS
 KIND_RELATED = chat_prompts.KIND_RELATED
@@ -709,6 +721,102 @@ def _free_text(text: str, max_chars: int) -> str:
     text = chat_safety.enforce_length(text, max_chars)
     text, _ = chat_safety.resolve_citations(text, [])
     return text.strip()
+
+
+# A hand-over summary is one more model call, and CQ Chat stops waiting at 45 s. On the engine path
+# the whole turn (router prep included) must end by ENGINE_TURN_BUDGET_S, so the summary only runs
+# with at least ENGINE_SUMMARY_MIN_S left and is cut off at the budget (or ENGINE_SUMMARY_MAX_S);
+# otherwise the plain summary (the last customer message) is used.
+ENGINE_TURN_BUDGET_S = 40.0
+ENGINE_SUMMARY_MIN_S = 3.0
+ENGINE_SUMMARY_MAX_S = 10.0
+
+
+async def _engine_answer(ctx: ChatContext, ev: "_Seq", done, stages: dict, max_chars: int,
+                         started: float) -> AsyncIterator[ChatEvent]:
+    """Step 4 of `run_answer`: the reply comes from the workspace's other engine (Briano).
+
+    Every exit is a normal `done` — an engine that fails, times out or says nothing usable hands
+    the customer to a person with the hand-over notice (200, `handoff.recommended`), never an HTTP
+    error: CQ Chat treats a timeout or a 5xx as CQ being down and would open its circuit for the
+    whole workspace, operator drafts included.
+
+    What CQ still decides, because the engine never saw CQ's rules: links (only the workspace's
+    `allowed_url_hosts` survive), length, and commitments. Nothing the engine says is "backed" by
+    a passage CQ can see, so a figure, %, refund, guarantee or deadline follows the workspace's
+    `commitment_policy` (handoff | withhold | allow), and an assurance ("you are covered") hands
+    off under every policy, as it does for CQ's own answers (`chat_safety.NEVER_FROM_KB`).
+    """
+    engine = ctx.engine or {}
+    name = str(engine.get("name") or "engine")
+    settings = engine.get("settings") or {}
+    notice = chat_prompts.handoff_notice_text(ctx.locale)
+
+    def _engine_scope(answered: bool) -> dict:
+        scope = _scope(ctx, source=SCOPE_ENGINE, answered=answered)
+        scope["engine"] = name
+        return scope
+
+    async def _handoff_for(reason: str) -> dict:
+        elapsed = time.monotonic() - started + (ctx.prep_ms or 0) / 1000
+        left = ENGINE_TURN_BUDGET_S - elapsed
+        if left >= ENGINE_SUMMARY_MIN_S:
+            try:
+                return await asyncio.wait_for(_handoff_with_summary(reason, ctx, stages),
+                                              timeout=min(ENGINE_SUMMARY_MAX_S, left))
+            except TimeoutError:
+                log.info("engine hand-over summary cut off at the turn budget (client=%s)",
+                         ctx.client_id)
+        return _handoff(reason, ctx)
+
+    # THIS request's message, from the inbound envelope the router built. The newest customer
+    # turn in `ctx.messages` is not the same thing: two deliveries close together (a WhatsApp
+    # burst) can each read the other's turn from the mirror, and Briano would get one message
+    # twice and the other never.
+    text = str((ctx.envelope or {}).get("text") or "").strip() or _last_customer_text(ctx)
+    t = time.monotonic()
+    result = await chat_engine.answer(
+        engine, client_id=ctx.client_id, conversation_id=ctx.conversation_id,
+        text=text, locale=ctx.locale, integration_id=ctx.integration_id,
+        turn_id=ctx.turn_id, suggest_ref=ctx.suggest_ref)
+    stages["engine"] = _ms(t)
+
+    if not result.ok:
+        reason = f"engine_{result.code or chat_engine.ERROR}"
+        log.warning("answer engine %s failed (client=%s, conversation=%s, code=%s): %s",
+                    name, ctx.client_id, ctx.conversation_id, result.code, result.message)
+        yield ev("error", {"code": reason, "message": result.message, "fatal": False})
+        # The cheap summary: the engine just failed, and its failure may have used the budget.
+        yield done(reason=reason, text=notice, handoff=_handoff(reason, ctx),
+                   scope=_engine_scope(False))
+        return
+
+    t = time.monotonic()
+    text = chat_engine.clean_reply(result.text, allowed_hosts=settings.get("allowed_url_hosts"),
+                                   max_chars=max_chars)
+    stages["validate"] = _ms(t)
+    if not text:
+        yield done(reason="engine_empty", text=notice, handoff=_handoff("engine_empty", ctx),
+                   scope=_engine_scope(False))
+        return
+
+    answered = True
+    hand_reason = None
+    signal = chat_engine.handoff_signal(text, result.tool_calls, settings)
+    if signal:
+        hand_reason = f"engine_handoff:{signal}"
+    labels = chat_engine.commitment_labels(text)
+    policy = str(settings.get("commitment_policy") or "handoff")
+    flagged = ([lb for lb in labels if lb in chat_safety.NEVER_FROM_KB]
+               if policy == "allow" else labels)
+    if flagged:
+        hand_reason = hand_reason or f"commitment:{flagged[0]}"
+        if policy == "withhold":
+            log.info("engine %s reply withheld: commitment:%s (client=%s)",
+                     name, flagged[0], ctx.client_id)
+            text, answered = notice, False
+    handoff = await _handoff_for(hand_reason) if hand_reason else _no_handoff()
+    yield done(reason=REASON_ENGINE, text=text, handoff=handoff, scope=_engine_scope(answered))
 
 
 # --- run_answer: the public autopilot -----------------------------------------
@@ -826,6 +934,14 @@ async def run_answer(ctx: ChatContext) -> AsyncIterator[ChatEvent]:
         yield _done(reason=REASON_ESCALATE, text=notice, handoff=handoff,
                     scope=_scope(ctx, source=SCOPE_ESCALATION,
                                  kind="risky" if escalation == "distress" else None))
+        return
+
+    # 4. Another answer engine for this workspace (`chat_engines`, today Briano). Steps 1-3 above
+    #    have run; retrieval, triage and CQ's answer model below are replaced by one exchange
+    #    with that engine, and CQ's output checks and disclosure still apply to what comes back.
+    if ctx.engine:
+        async for event in _engine_answer(ctx, ev, _done, stages, max_chars, started):
+            yield event
         return
 
     cfg = dict(ctx.cfg or {})

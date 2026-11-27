@@ -21,6 +21,7 @@ import { toast } from '@/components/ui/Toast';
 import { ApiError, apiGet } from '@/lib/session';
 import { builtinCopyOf, checkScope, mergeScope, scopeFormFrom, type ScopeForm } from '../console/logic';
 import { failMessage, SCOPE, useWs } from './ctx';
+import { EngineCard } from './EngineCard';
 
 const LANGS = ['en', 'ka', 'ru'] as const;
 type Lang = typeof LANGS[number];
@@ -285,6 +286,10 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
 
       {cfg ? (
         <>
+          {/* Who writes the public replies: CQ, or another engine (Briano). Operator only —
+              it holds a third party's token and the routes are superadmin-only. */}
+          {ws.operator ? <EngineCard /> : null}
+
           {/* Autopilot: the one switch that points a model at the public internet. */}
           <div className="card">
             <label className="inline" style={{ gap: 8 }}>

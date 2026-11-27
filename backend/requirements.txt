@@ -6,6 +6,9 @@ pydantic-settings
 python-dotenv
 python-multipart
 httpx
+# The Briano answer engine's WebSocket client (services/briano.py). Also pulled in by
+# uvicorn[standard]; named here because the code imports it, and >=13 for the asyncio client.
+websockets>=13
 anthropic
 pypdf
 python-docx

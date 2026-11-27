@@ -15,8 +15,9 @@ from pydantic import BaseModel, Field
 
 from ..config import settings
 from ..db import pool
-from ..services import (ai_config, ai_registry, chat_credentials, chat_store, claude,
-                        health_metrics, limits, noc, sentiment, settings_store, usage, voice)
+from ..services import (ai_config, ai_registry, chat_credentials, chat_engine,
+                        chat_engine_store, chat_store, claude, health_metrics, limits, noc,
+                        sentiment, settings_store, usage, voice)
 from ..services import transcription as transcription_svc
 from .kb import count_public_documents
 
@@ -810,7 +811,8 @@ async def put_chat_config(tenant_id: str, body: ChatConfigBody):
     uses) and a 409 naming the missing thing, not a silent downgrade to false — an operator who
     asked for autopilot must be told it did not happen.
     """
-    if body.autopilot_enabled and not await count_public_documents(tenant_id):
+    if (body.autopilot_enabled and not await count_public_documents(tenant_id)
+            and not await chat_engine_store.answers_elsewhere(tenant_id)):
         raise HTTPException(
             status_code=409,
             detail="Cannot enable autopilot: this tenant has no public knowledge-base "
@@ -850,8 +852,9 @@ async def put_chat_autopilot(tenant_id: str, body: AutopilotBody):
             "detail": "Tenant not found", "code": "tenant_not_found"})
     public = await count_public_documents(tenant_id)
     # Only switching ON is gated: turning a public bot off is the safe direction and must
-    # never be blocked by the state of the knowledge base.
-    if body.enabled and not public:
+    # never be blocked by the state of the knowledge base. A workspace answered by another
+    # engine (Briano) has that engine's knowledge base instead of published CQ documents.
+    if body.enabled and not public and not await chat_engine_store.answers_elsewhere(tenant_id):
         return JSONResponse(status_code=409, content={
             # Word for word the sentence put_chat_config and the tenant route raise.
             "detail": "Cannot enable autopilot: this tenant has no public knowledge-base "
@@ -866,6 +869,75 @@ async def put_chat_autopilot(tenant_id: str, body: AutopilotBody):
         "is_default": cfg.get("is_default", False),
         "public_documents": public,
     }
+
+
+# ---------------------------------------------------------------------------
+# A workspace's answer engine (services/chat_engine_store.py)
+#
+# Who writes the public bot's replies: CQ's own pipeline (`cq`, the default when no row exists)
+# or another engine — today Briano. Superadmin-only at every layer: the row holds a third party's
+# token and decides who speaks to members of the public. The token is write-only — no response
+# carries it, only `token_set` and its last four characters.
+# ---------------------------------------------------------------------------
+class ChatEngineBody(BaseModel):
+    engine: str = "cq"
+    enabled: bool = False
+    base_url: str | None = None
+    ws_base_url: str | None = None
+    provider: str | None = None
+    # None keeps the stored token; "" removes it; anything else replaces it.
+    token: str | None = Field(default=None, max_length=chat_engine_store.MAX_TOKEN)
+    # Merged over the stored settings: keys sent replace, null resets to the default, keys not
+    # sent are kept (chat_engine_store.save).
+    settings: dict = {}
+
+
+async def _engine_tenant(tenant_id: str) -> JSONResponse | None:
+    if not await ai_registry.tenant_exists(tenant_id):
+        return JSONResponse(status_code=404, content={
+            "detail": "Tenant not found", "code": "tenant_not_found"})
+    return None
+
+
+@router.get("/chat/{tenant_id}/engine", dependencies=[Depends(require_admin)])
+async def get_chat_engine(tenant_id: str):
+    if (missing := await _engine_tenant(tenant_id)) is not None:
+        return missing
+    return await chat_engine_store.describe(tenant_id)
+
+
+@router.put("/chat/{tenant_id}/engine", dependencies=[Depends(require_admin)])
+async def put_chat_engine(tenant_id: str, body: ChatEngineBody):
+    """Save the engine. Switching it on with no URL or token is a 400, not a silent off."""
+    if (missing := await _engine_tenant(tenant_id)) is not None:
+        return missing
+    try:
+        return await chat_engine_store.save(
+            tenant_id, engine=body.engine, enabled=body.enabled, base_url=body.base_url,
+            ws_base_url=body.ws_base_url, provider=body.provider, token=body.token,
+            settings=body.settings, updated_by="superadmin")
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc), "code": "invalid"})
+
+
+@router.delete("/chat/{tenant_id}/engine", dependencies=[Depends(require_admin)])
+async def delete_chat_engine(tenant_id: str):
+    """Back to CQ's own pipeline; the stored token is destroyed. A workspace whose autopilot was
+    on only because of the engine now answers from its published CQ documents — or, with none,
+    refuses and hands every customer to a person (the safe direction)."""
+    if (missing := await _engine_tenant(tenant_id)) is not None:
+        return missing
+    await chat_engine_store.delete(tenant_id)
+    return await chat_engine_store.describe(tenant_id)
+
+
+@router.post("/chat/{tenant_id}/engine/test", dependencies=[Depends(require_admin)])
+async def test_chat_engine(tenant_id: str):
+    """Create one Briano thread with the STORED settings (save first): proves the URL, token,
+    provider and locale without sending a customer message. 200 either way — `ok` says which."""
+    if (missing := await _engine_tenant(tenant_id)) is not None:
+        return missing
+    return await chat_engine.test_connection(await chat_engine_store.load_for_test(tenant_id))
 
 
 # ---------------------------------------------------------------------------

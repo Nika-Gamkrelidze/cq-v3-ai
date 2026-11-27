@@ -42,7 +42,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import settings as app_settings
-from ..services import attribution, chat, chat_copy, chat_store, limits, llm, settings_store
+from ..services import (attribution, chat, chat_copy, chat_engine_store, chat_store, limits, llm,
+                        settings_store)
 from ..services.auth import (Principal, assert_expected_tenant, make_token,
                              resolve_principal, verify_token)
 
@@ -612,6 +613,10 @@ async def _build_context(client_id: str, conversation_id: str, suggest_ref: str,
     # triage prompt. The copilot needs neither, and its background path stays one query lighter.
     extra = (await chat_store.get_conversation_context(client_id, conversation_id)
              if mode == MODE_AUTOPILOT else {})
+    # The workspace's other answer engine (Briano), for the public bot only: the copilot always
+    # drafts from CQ's own knowledge base, whoever answers the customer.
+    engine = (await chat_engine_store.load_active(client_id)
+              if mode == MODE_AUTOPILOT else None)
     return chat.ChatContext(
         client_id=str(client_id), conversation_id=str(conversation_id),
         suggest_ref=suggest_ref, locale=locale or fallback,
@@ -623,7 +628,8 @@ async def _build_context(client_id: str, conversation_id: str, suggest_ref: str,
         off_topic_count=int(extra.get("off_topic_count") or 0),
         # The Default bot tab's model, else the deployment's fast chat default.
         chat_model=str((cfg.get("settings") or {}).get("chat_model")
-                       or app_settings.chat_llm_model or "").strip() or None)
+                       or app_settings.chat_llm_model or "").strip() or None,
+        engine=engine)
 
 
 # --------------------------------------------------------------------------- #

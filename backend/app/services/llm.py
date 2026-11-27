@@ -269,21 +269,28 @@ def _uuid_or_none(value) -> str | None:
 def record_usage(*, feature: str, client_id: str | None, model: str | None, capability: str,
                  latency_ms: int, ok: bool, usage: dict | None = None,
                  res: Resolved | None = None, audio_seconds: float | None = None,
-                 characters: int | None = None) -> None:
+                 characters: int | None = None, provider: str | None = None,
+                 integration_id: str | None = None, conversation_id: str | None = None,
+                 turn_id: str | None = None, suggest_ref: str | None = None) -> None:
     """Meter a call that did NOT go through this module's text seam — speech-to-text, text-to-
-    speech, the local voice-tone model — into the same `llm_usage` table, so a recording's
-    transcription sits beside its fact-check on the usage page.
+    speech, the local voice-tone model, another answer engine (Briano, `chat_engine.py`) — into
+    the same `llm_usage` table, so a recording's transcription sits beside its fact-check and a
+    bot conversation's engine calls beside its hand-over summary on the usage page.
+
+    `provider` names a provider that is not a registry connection (`res` wins when given); the
+    chat attribution arguments are the same as `call_tool`'s.
 
     Never raises, for the reason `_record` never does: `voice.py` calls this from its error
     path too, and accounting must not replace a provider's real error with its own.
     """
     try:
-        _record(feature=feature, client_id=client_id, integration_id=None,
+        _record(feature=feature, client_id=client_id, integration_id=integration_id,
                 model=model or "unknown", usage=usage, latency_ms=latency_ms, ok=ok,
                 byo=bool(res.byo) if res is not None else False,
-                provider=res.provider if res is not None else None,
+                provider=res.provider if res is not None else provider,
                 connection_id=res.connection_id if res is not None else None,
-                capability=capability, audio_seconds=audio_seconds, characters=characters)
+                capability=capability, audio_seconds=audio_seconds, characters=characters,
+                conversation_id=conversation_id, turn_id=turn_id, suggest_ref=suggest_ref)
     except Exception as exc:  # noqa: BLE001 — cost accounting can never break a call
         log.warning("usage record failed (%s): %s", feature, exc)
 

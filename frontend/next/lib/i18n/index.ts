@@ -49,6 +49,7 @@
      pages/account.ts       ac.            (account.html  -> /account)
      pages/aicfg.ts         aicfg.         (new page      -> /ai-config)
      pages/console.ts       adm. pb. cred. kill. v.   (admin.html -> /console)
+     pages/engine.ts        eng.           (the BOT tab's operator-only Answer engine card)
      pages/home.ts          hero.          (index.html    -> /)
      pages/noc.ts           noc.           (new page      -> /noc)
      pages/nocHistory.ts    noch.          (the /noc History view)
@@ -87,6 +88,7 @@ import * as account from './pages/account';
 import * as aicfg from './pages/aicfg';
 import * as consolePage from './pages/console';
 import * as copilot from './pages/copilot';
+import * as engine from './pages/engine';
 import * as home from './pages/home';
 import * as noc from './pages/noc';
 import * as nocHistory from './pages/nocHistory';
@@ -105,7 +107,8 @@ const MODULES: Record<Lang, Dict>[] = [
   ai, analysis, bot, convert, crm, curation, editor, kb, retrieval, scoring, sentimentTab, timeline,
   transcription,
   tts, workbench,
-  account, aicfg, consolePage, copilot, home, noc, nocHistory, usage, usageLists, usageMoney, workspace,
+  account, aicfg, consolePage, copilot, engine, home, noc, nocHistory, usage, usageLists, usageMoney,
+  workspace,
 ];
 
 function assemble(lang: Lang): Dict {

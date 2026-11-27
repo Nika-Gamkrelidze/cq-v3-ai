@@ -479,6 +479,22 @@ A grounded answer that comes back empty hands off with `reason: "llm_error"` (be
 sent the refusal copy with no handoff). `ungrounded_answer` is no longer produced: a `general`
 answer does not hand off.
 
+**A workspace answered by another engine (Briano, since 2026-11-27).** A superadmin can set a
+workspace's answer engine to Briano (an insurer's own customer-service agent) in the console
+(`/admin/chat/{tenant_id}/engine`). Nothing changes for the chat side: same request, same envelope,
+same status codes. The kill switch, the autopilot switch and escalation run first, exactly as
+above; then Briano writes the reply instead of the KB + model, and CQ still adds the disclosure and
+applies its link, length and commitment checks. What you can see in the envelope:
+
+| Situation | `grounding.reason` | `scope.source` | `reply.text` | `handoff` |
+|---|---|---|---|---|
+| Briano answered | `engine` (`grounded: false`, `state: "ready"`) | `engine`, plus `scope.engine: "briano"` | Briano's reply | `false` — unless it names a figure or promise (per the workspace's policy: `commitment:<label>`), or contains a hand-over phrase the workspace listed (`engine_handoff:phrase` / `:tool`) |
+| Briano failed, timed out (about 35 s) or sent nothing | `engine_<code>`, e.g. `engine_timeout`, `engine_unauthorized`, `engine_busy`, `engine_empty` | `engine` | the built-in handoff notice | `true`, the same reason, `summary` = last customer message |
+
+Briano failures are always **HTTP 200 with a hand-over**, never a timeout or a 5xx, so they do not
+open the chat side's circuit for the workspace. The copilot (`/turns`) keeps drafting from CQ's own
+knowledge base for these workspaces.
+
 #### 5.2.1 Failure responses specific to this endpoint
 
 | Status | `code` | Meaning |
@@ -749,12 +765,12 @@ One object, produced by one function, carried byte-identically by the blocking `
 | `suggestions[]` | `{index, kind: answer\|clarify\|escalate, text, citations: [n…]}` | Copilot drafts (default 2; one `escalate` card on refusal). **Always `[]` on answers.** |
 | `reply` | `{text, citations: [citation…], answered_from_kb}` \| null | The bot's reply. **null on copilot envelopes.** `text` includes the disclosure line when CQ's disclosure policy says so. `answered_from_kb` is `true` only on a KB-grounded answer (`false` for general and small-talk answers). |
 | `handoff.recommended` | bool | **The routing signal.** |
-| `handoff.reason` | string \| null | A gate reason, `escalation:<keyword\|legal_threat\|complaint\|distress>`, `commitment:<money\|percentage\|discount\|refund\|guarantee\|deadline\|assurance>`, `related_not_in_kb` (`kb_only`: a business-related question the KB does not cover), `risky` (triage judged the message a safety risk; the reply is a safety reply), `llm_error` (a model call failed — triage or the answer — or the grounded answer came back empty); copilot: `commitment_or_model_flagged`. **`ungrounded_answer` is no longer produced** (since 2026-09-14 a `general` answer does not hand off) — keep a label for it, stored history still carries it. |
+| `handoff.reason` | string \| null | A gate reason, `escalation:<keyword\|legal_threat\|complaint\|distress>`, `commitment:<money\|percentage\|discount\|refund\|guarantee\|deadline\|assurance>`, `related_not_in_kb` (`kb_only`: a business-related question the KB does not cover), `risky` (triage judged the message a safety risk; the reply is a safety reply), `llm_error` (a model call failed — triage or the answer — or the grounded answer came back empty), `engine_<code>` and `engine_handoff:<phrase\|tool>` (a workspace answered by Briano, §5.2); copilot: `commitment_or_model_flagged`. **`ungrounded_answer` is no longer produced** (since 2026-09-14 a `general` answer does not hand off) — keep a label for it, stored history still carries it. |
 | `handoff.summary` | string \| null | What to show the operator: a model-written summary (≤ 600 chars) on escalation, commitment and `risky` handoffs, otherwise the last customer message (≤ 400 chars). |
 | `handoff.goal` | string | Present only when a model summary ran: the customer's goal in ≤ 120 chars. |
 | `scope` | object \| null | What the bot did with this message and why (§5.2). **null on copilot envelopes.** Log it; route on `handoff.recommended`, never on `scope`. |
 | `scope.policy` | `kb_only`\|`general`\|`open` | The tenant's answer policy for this turn (`open` since 2026-09-16). |
-| `scope.source` | `direct`\|`triage`\|`cutoff`\|`refusal`\|`escalation`\|`off` | The step that produced the reply: `direct` — the message alone matched the KB strongly enough to answer without triage; `triage` — the triage call ran (see `kind`), and every refusal other than `kb_empty` comes from here; `cutoff` — the conversation is cut off for off-topic turns (zero tokens); `refusal` — the zero-token refusal for an empty or unavailable KB (`kb_empty`); `escalation` — an escalation marker; `off` — kill switch or autopilot off, caught inside the engine. |
+| `scope.source` | `direct`\|`triage`\|`cutoff`\|`refusal`\|`escalation`\|`off`\|`engine` | The step that produced the reply (`engine` — another answer engine, named in `scope.engine`, wrote it; §5.2): `direct` — the message alone matched the KB strongly enough to answer without triage; `triage` — the triage call ran (see `kind`), and every refusal other than `kb_empty` comes from here; `cutoff` — the conversation is cut off for off-topic turns (zero tokens); `refusal` — the zero-token refusal for an empty or unavailable KB (`kb_empty`); `escalation` — an escalation marker; `off` — kill switch or autopilot off, caught inside the engine. |
 | `scope.kind` | `business`\|`related`\|`chitchat`\|`off_topic`\|`risky`\|null | Triage's classification; `null` when triage did not run, or failed (`source: "triage"`, `kind: null`, `llm_error`). |
 | `scope.answered` | bool | The customer got a real answer — from the KB, from general knowledge (a `related` question under `general` or `open`, or an `off_topic` question under `open`), or small talk. `false` for refusals, handoff and safety notices, safety replies, off-topic redirects — including the built-in redirect `open` sends in place of an empty answer or one that makes a commitment — and cut-off copy. With `grounding.grounded` it decides the response's `state`. |
 | `scope.off_topic.count` | int | The conversation's running total of off-topic turns, as of this turn. An on-topic turn does **not** reset it. |

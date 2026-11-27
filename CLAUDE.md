@@ -230,6 +230,52 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   (emergency number first + colleague). Set per workspace in the BOT tab (policy, "about the
   business", time zone + weekly hours, off-topic thresholds and copy) and inherited from
   *Default bot*; switching to `general` or `open` asks for confirmation, back to `kb_only` never.
+- **Another answer engine for the public bot: Briano** (2026-11-27; `services/briano.py` the
+  REST + WebSocket transport, `services/chat_engine.py` one exchange per message,
+  `services/chat_engine_store.py`, `db/chat_engines.sql`, console card
+  `app/workspace/EngineCard.tsx` on the BOT tab, operator only; routes
+  `/admin/chat/{tenant_id}/engine` GET/PUT/DELETE + `/test`, superadmin only). Briano is an
+  insurer's own customer-service agent with its own knowledge base. A workspace whose
+  `chat_engines` row says `briano` and is enabled gets its `/v1/chat/answer` reply from Briano:
+  `run_answer` still runs the kill switch, the autopilot switch and escalation first (step 1-3),
+  then step 4 (`_engine_answer`) replaces retrieval, triage and the answer model. CQ keeps the
+  disclosure, the hand-over summary, the link allowlist (`allowed_url_hosts`), the length limit
+  and a per-workspace `commitment_policy` (`handoff` default | `withhold` | `allow`; an
+  `assurance` hands off under all three). The contract with CQ Chat is unchanged
+  (`docs/CHAT_INTEGRATION.md` §5.2 lists the new reason strings). Do not undo:
+  - **Never through `llm.py`.** A Briano wait is up to 35 s of idle time; the 8-slot admission
+    semaphore would let one slow insurer block every workspace's AI.
+  - **One clock, and failures are 200s.** `timeout_s` (default 35, max 40) covers the wait for an
+    earlier message of the same conversation, the post, the socket and the history read. CQ Chat
+    gives up at 45 s and opens its per-tenant circuit on a timeout or 5xx, which would also stop
+    the operators' drafts — so every engine failure is a normal envelope with the hand-over notice
+    and `handoff.reason: engine_<code>`.
+  - **The token is in the WebSocket query string.** Every error text from `briano.py` passes
+    `redact()`; no route returns the token (`token_set` + last 4 only); it is sealed with
+    `secrets.seal` and listed in `secrets._KEY_COLUMNS`.
+  - **One message at a time per conversation** (Briano merges messages sent within ~5 s): an
+    in-process lock in `chat_engine._one_at_a_time`, correct only with ONE uvicorn worker.
+  - **A failure that may leave an answer in flight retires the thread** (`mark_engine(...,
+    drop_thread=True)`; `chat_engine._NOT_POSTED` lists the failures that keep it). Briano's
+    socket carries no message id, so a late answer would otherwise arrive on the next
+    message's socket as the reply to a different question.
+  - **The engine posts THIS request's text** (`ctx.envelope["text"]`), not the newest customer
+    turn in the mirror, which a concurrent delivery may have written.
+  - **Total time is bounded, not per phase**: every REST call and the socket wait run under
+    `asyncio.timeout(time left)`; the hand-over summary after an engine reply is capped by
+    `chat.ENGINE_TURN_BUDGET_S` (40 s for the whole turn).
+  - **The thread lives in `chat_conversations.metadata->'engine'`**, so a GDPR purge removes it;
+    renewed after `thread_ttl_hours` (23) and once on "thread do not have provider". The same
+    mark keeps the conversation out of curation mining (`miner._collect_chat`), and the envelope's
+    `scope.source = 'engine'` keeps its suggestion rows out (`_SUGGESTIONS_SQL`).
+  - Autopilot may be switched on with no public CQ document when the engine answers
+    (`chat_engine_store.answers_elsewhere`, in all three autopilot gates).
+  - The copilot still drafts from CQ's own KB for these workspaces (the engine is loaded for
+    autopilot turns only).
+  Not verified against the real Briano API yet (no test token): the order "POST message, then
+  open the socket" is Briano's documented one; if a fast answer can finish before the socket
+  opens, the history read recovers it. Usage rows carry provider `briano`, model `briano`
+  (`model_label`), `characters` = reply length; no price row exists until the operator adds one.
 - **KB curation loop** (`routers/curation.py`, `services/curation/{miner,cluster,propose,apply,
   runner}.py`, `db/curation.sql`, run by `cq-worker`): nightly, per tenant (staggered 02:00–05:00
   UTC), chat turns + call transcripts are mined → clustered → turned into KB **add / update /

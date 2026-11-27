@@ -255,6 +255,9 @@ WHERE s.client_id = $1
   -- off-topic, an emergency) or a cut-off reply is not a KB gap, however ungrounded it looks.
   AND COALESCE(s.envelope->'scope'->>'kind', '') NOT IN ('chitchat', 'off_topic', 'risky')
   AND COALESCE(s.envelope->'scope'->>'source', '') <> 'cutoff'
+  -- Another answer engine (Briano) wrote this reply from its own knowledge base. "Ungrounded" in
+  -- CQ's terms is every such turn, so it says nothing about a gap in CQ's documents.
+  AND COALESCE(s.envelope->'scope'->>'source', '') <> 'engine'
   AND (
         s.state = 'refused'
      OR s.grounding->>'grounded' = 'false'
@@ -390,7 +393,8 @@ async def _collect_chat(client_id: str, since, until, cap: int, min_score: float
     async with pool().acquire() as conn:
         convs = await conn.fetch(
             """
-            SELECT id, channel, locale, mined_through
+            SELECT id, channel, locale, mined_through,
+                   COALESCE(metadata->'engine'->>'name', '') AS engine
             FROM chat_conversations
             WHERE client_id = $1
               AND last_message_at >= $2 AND last_message_at < $3
@@ -421,7 +425,11 @@ async def _collect_chat(client_id: str, since, until, cap: int, min_score: float
             # have its morning re-harvested and re-proposed on the next pass, and the reviewer
             # would be shown decisions they already made.
             floor = meta[cid]["mined_through"]
-            for r in by_conv.get(cid, []):
+            # A conversation another answer engine (Briano) served: its bot turns are all
+            # "ungrounded" to CQ and the operator replies after them are not answers to a CQ
+            # refusal, so none of it is a CQ knowledge-base gap. The watermark still advances.
+            served_elsewhere = meta[cid]["engine"] not in ("", "cq")
+            for r in ([] if served_elsewhere else by_conv.get(cid, [])):
                 if floor is not None and r["created_at"] < floor:
                     continue
                 cand = _chat_candidate(client_id, r, meta[cid], min_score)

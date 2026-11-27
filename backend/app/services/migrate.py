@@ -159,6 +159,9 @@ async def run_startup_migrations() -> list[str]:
         # crm.sql: per-tenant CRM forms and the forms filled from calls. After analyzer.sql,
         # whose audio_jobs crm_results points at.
         await _apply(conn, "crm.sql")
+        # chat_engines.sql: a workspace's other answer engine for the public bot (Briano).
+        # After chat.sql, whose chat_conversations carries the per-conversation thread.
+        await _apply(conn, "chat_engines.sql")
         # pricing.sql: the price list, the billing markup, and each call's cost stored on
         # llm_usage by trigger. LAST, always: its costing function takes the llm_usage row
         # type, so every column it reads must already exist.

@@ -647,6 +647,33 @@ def test_miner_never_crosses_tenants(tenant, embedder):
     assert signals & {"S5", "S6"}, f"no fact-check candidates; got {sorted(signals)}"
 
 
+def test_conversations_another_engine_answered_are_not_cq_gaps(tenant, embedder):
+    """A workspace answered by Briano has every bot turn "ungrounded" in CQ's terms, and an
+    operator reply after one is not an answer to a CQ refusal. Mining them would fill the review
+    queue with questions CQ's documents were never asked. The watermark still advances."""
+    from app.services.curation import miner
+
+    client_id = tenant("engine")
+    served = add_conversation(client_id, "engine-1")
+    sql(lambda c: c.execute(
+        "UPDATE chat_conversations SET metadata = metadata || $3::jsonb "
+        "WHERE client_id = $1 AND id = $2", uuid.UUID(client_id), uuid.UUID(served),
+        json.dumps({"engine": {"name": "briano", "thread_id": "thr_1"}})))
+    add_failed_exchange(client_id, served, KA_REFUND,
+                        operator_reply="Refunds take 5 days.")
+    own = add_conversation(client_id, "engine-2")
+    add_failed_exchange(client_id, own, RU_HOURS)
+
+    cands = run_async(lambda: miner.collect(client_id, WINDOW_START, WINDOW_END))
+    sources = {c.metadata.get("conversation_id") for c in cands}
+    assert own in sources, "the control conversation produced no candidate — vacuous"
+    assert served not in sources
+    mined = sql(lambda c: c.fetchval(
+        "SELECT mined_through FROM chat_conversations WHERE client_id = $1 AND id = $2",
+        uuid.UUID(client_id), uuid.UUID(served)))
+    assert mined is not None
+
+
 # --------------------------------------------------------------------------- #
 # 7. Resume, don't skip
 # --------------------------------------------------------------------------- #
