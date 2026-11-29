@@ -325,6 +325,85 @@ def _run_real(factory):
     return asyncio.run(factory())
 
 
+# --------------------------------------------------------------------------- #
+# The connection test's socket check
+# --------------------------------------------------------------------------- #
+def test_the_socket_check_opens_the_thread_s_socket_and_reads_nothing():
+    class _Unread:
+        async def recv(self):
+            raise AssertionError("the check must not wait for an answer: no message was sent")
+
+    urls: list = []
+    _run(_client(ws=_ws(_Unread(), urls=urls)).check_socket("ka", "t1", timeout=5))
+    assert urls == [f"wss://ws.briano.test/ka/threads/ws/t1?token={TOKEN}"]
+
+
+def test_a_socket_that_never_opens_fails_the_check_on_time():
+    @contextlib.asynccontextmanager
+    async def _connect(url, open_timeout):
+        await asyncio.sleep(5)
+        yield None
+
+    with pytest.raises(briano.BrianoError) as exc:
+        _run(_client(ws=_connect).check_socket("en", "t1", timeout=0.4))
+    assert exc.value.code == briano.TIMEOUT
+
+
+@pytest.mark.parametrize("close", ["slow", "broken"])
+def test_a_bad_close_after_a_good_handshake_passes_the_check(close):
+    @contextlib.asynccontextmanager
+    async def _connect(url, open_timeout):
+        try:
+            yield None
+        finally:
+            if close == "broken":
+                raise ConnectionError("close failed")
+            await asyncio.sleep(5)
+
+    _run(_client(ws=_connect).check_socket("en", "t1", timeout=0.4))
+
+
+def test_the_socket_check_against_a_real_server():
+    seen = {}
+
+    async def handler(conn):
+        seen["path"] = conn.request.path
+        await conn.wait_closed()                  # Briano with no message yet: it just waits
+
+    async def _check():
+        async with _real_server(handler) as server:
+            port = server.sockets[0].getsockname()[1]
+            cfg = briano.BrianoConfig(base_url="http://127.0.0.1:1",
+                                      ws_base_url=f"ws://127.0.0.1:{port}", token=TOKEN)
+            await briano.BrianoClient(cfg).check_socket("en", "t1", timeout=5)
+
+    _run_real(_check)
+    assert seen["path"] == f"/en/threads/ws/t1?token={TOKEN}"
+
+
+@pytest.mark.parametrize("target", ["refused", "nothing_listening"])
+def test_the_socket_check_reports_a_real_failure_without_the_token(target):
+    server_mod = pytest.importorskip("websockets.asyncio.server")
+    from websockets.datastructures import Headers
+    from websockets.http11 import Response
+
+    def refuse(conn, request):
+        return Response(404, "Not Found", Headers(), b"no such path")
+
+    async def _check():
+        async with server_mod.serve(lambda c: None, "127.0.0.1", 0,
+                                    process_request=refuse) as server:
+            port = server.sockets[0].getsockname()[1] if target == "refused" else 1
+            cfg = briano.BrianoConfig(base_url="http://127.0.0.1:1",
+                                      ws_base_url=f"ws://127.0.0.1:{port}", token=TOKEN)
+            await briano.BrianoClient(cfg).check_socket("en", "t1", timeout=5)
+
+    with pytest.raises(briano.BrianoError) as exc:
+        _run_real(_check)
+    assert exc.value.code == briano.WS_REJECTED
+    assert TOKEN not in str(exc.value)
+
+
 def test_redact_covers_every_form_of_the_token():
     text = (f"a {TOKEN} b token=abc&x=1 Bearer xyz "
             f"{briano.quote(TOKEN, safe='')}")

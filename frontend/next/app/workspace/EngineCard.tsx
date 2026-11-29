@@ -44,7 +44,9 @@ interface Engine {
   settings: EngineSettings;
   updated_at: string | null;
 }
-interface TestResult { ok: boolean; code?: string; detail?: string; latency_ms?: number }
+interface TestResult {
+  ok: boolean; step?: 'rest' | 'websocket'; code?: string; detail?: string; latency_ms?: number;
+}
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter(x => typeof x === 'string') : []);
 
@@ -163,7 +165,8 @@ export function EngineCard() {
       const r = await apiSend<TestResult>('POST', `/admin/chat/${encodeURIComponent(at)}/engine/test`, undefined, ADMIN);
       if (tidRef.current !== at) return;
       if (r.ok) say(t('eng.test.ok', { ms: r.latency_ms ?? 0 }), 'ok');
-      else say(t('eng.test.fail', { detail: r.detail || r.code || '' }), 'err');
+      else say(t(r.step === 'websocket' ? 'eng.test.fail_ws' : 'eng.test.fail',
+                 { detail: r.detail || r.code || '' }), 'err');
     } catch (e) {
       ws.funnel(e);
       if (tidRef.current === at) say(apiMessage(e, t), 'err');

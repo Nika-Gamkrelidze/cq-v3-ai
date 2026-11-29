@@ -235,8 +235,10 @@ async def _mark(engine: dict, client_id: str, conversation_id: str,
 
 
 async def test_connection(engine: dict | None) -> dict:
-    """Create one thread with the stored settings — proves the URL, token, provider and locale
-    without sending a customer message. `{"ok": bool, "code"?, "detail"?, "latency_ms"}`."""
+    """Create one thread with the stored settings, then open its answer socket — proves both
+    URLs, the token, provider and locale without sending a customer message.
+    `{"ok": bool, "step"?, "code"?, "detail"?, "latency_ms"}`; `step` says which half failed:
+    "rest" or "websocket"."""
     started = time.monotonic()
     if not engine:
         return {"ok": False, "code": CONFIG, "detail": "No Briano engine is configured.",
@@ -250,11 +252,14 @@ async def test_connection(engine: dict | None) -> dict:
                 "latency_ms": 0}
     client = client_factory(engine)
     settings = engine.get("settings") or {}
+    locale = str(settings.get("default_locale") or "en")
+    step = "rest"
     try:
-        await client.create_thread(str(settings.get("default_locale") or "en"),
-                                   timeout=TEST_TIMEOUT_S)
+        thread_id = await client.create_thread(locale, timeout=TEST_TIMEOUT_S)
+        step = "websocket"
+        await client.check_socket(locale, thread_id, timeout=TEST_TIMEOUT_S)
     except briano.BrianoError as exc:
-        return {"ok": False, "code": exc.code, "detail": str(exc),
+        return {"ok": False, "step": step, "code": exc.code, "detail": str(exc),
                 "latency_ms": int((time.monotonic() - started) * 1000)}
     return {"ok": True, "latency_ms": int((time.monotonic() - started) * 1000)}
 

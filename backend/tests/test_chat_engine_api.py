@@ -53,10 +53,14 @@ class _Fake:
     def __init__(self):
         self.threads = 0
         self.asks = []
+        self.sockets = []
 
     async def create_thread(self, locale, *, timeout):
         self.threads += 1
         return f"thr_{self.threads}"
+
+    async def check_socket(self, locale, thread_id, *, timeout):
+        self.sockets.append(thread_id)
 
     async def ask(self, locale, thread_id, text, *, deadline):
         self.asks.append((thread_id, text))
@@ -141,7 +145,30 @@ def test_test_connection_uses_the_stored_settings(api, ws, fake):
     api.put(f"/admin/chat/{tid}/engine", headers=ADMIN, json=_engine_body())
     r = api.post(f"/admin/chat/{tid}/engine/test", headers=ADMIN)
     assert r.status_code == 200 and r.json()["ok"] is True
-    assert fake.threads == 1
+    assert fake.threads == 1 and fake.sockets == ["thr_1"] and fake.asks == []
+
+
+@pytest.mark.parametrize("step,code", [("rest", briano.UNAUTHORIZED),
+                                       ("websocket", briano.WS_REJECTED)])
+def test_test_connection_says_which_address_failed(api, ws, monkeypatch, step, code):
+    class _Broken(_Fake):
+        async def create_thread(self, locale, *, timeout):
+            if step == "rest":
+                raise briano.BrianoError(code, "refused")
+            return await super().create_thread(locale, timeout=timeout)
+
+        async def check_socket(self, locale, thread_id, *, timeout):
+            assert step == "websocket", "the socket is not tried after the REST half failed"
+            raise briano.BrianoError(code, "refused")
+
+    monkeypatch.setattr(chat_engine, "client_factory", lambda engine: _Broken())
+    tid = ws["client_id"]
+    api.put(f"/admin/chat/{tid}/engine", headers=ADMIN, json=_engine_body())
+    r = api.post(f"/admin/chat/{tid}/engine/test", headers=ADMIN)
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["ok"], body["step"], body["code"]) == (False, step, code)
+    assert TOKEN not in r.text
 
 
 def test_autopilot_needs_no_cq_document_when_briano_answers(api, ws):

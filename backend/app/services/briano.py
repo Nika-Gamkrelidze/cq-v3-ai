@@ -295,6 +295,31 @@ class BrianoClient:
                               + redact(f"{type(exc).__name__}: {exc}", self.cfg.token)
                               [:MAX_DETAIL_CHARS]) from None
 
+    async def check_socket(self, locale: str, thread_id: str, *, timeout: float) -> None:
+        """Open a thread's answer socket and close it again: the connection test's second half.
+
+        Returning means the WebSocket address answered and Briano accepted the handshake with
+        this token. No message was sent, so nothing is read: it does not prove an answer arrives.
+        A close that fails or runs out of time after a successful handshake is not a failure.
+        """
+        if timeout <= 0:
+            raise BrianoError(TIMEOUT, "No time left to open the Briano WebSocket.")
+        url = self._ws_url(locale, thread_id)
+        connected = False
+        try:
+            async with asyncio.timeout(timeout):
+                async with self._ws_connect(url, min(timeout, 10.0)):
+                    connected = True
+        except TimeoutError:
+            if not connected:
+                raise BrianoError(TIMEOUT,
+                                  "The Briano WebSocket did not open in time.") from None
+        except Exception as exc:  # noqa: BLE001 — every library error is mapped, redacted
+            if not connected:
+                raise BrianoError(WS_REJECTED, "Briano socket error: "
+                                  + redact(f"{type(exc).__name__}: {exc}", self.cfg.token)
+                                  [:MAX_DETAIL_CHARS]) from None
+
     def _read_frame(self, raw) -> BrianoAnswer | None:
         if isinstance(raw, (bytes, bytearray)):
             raw = raw.decode("utf-8", errors="replace")

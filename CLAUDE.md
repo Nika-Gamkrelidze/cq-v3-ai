@@ -272,6 +272,11 @@ One principal resolver produces `superadmin | tenant | anonymous`:
     (`chat_engine_store.answers_elsewhere`, in all three autopilot gates).
   - The copilot still drafts from CQ's own KB for these workspaces (the engine is loaded for
     autopilot turns only).
+  **Per workspace, off unless switched on:** a workspace with no `chat_engines` row, or with
+  "Briano answers" unticked, runs on CQ exactly as before; each workspace has its own URLs,
+  token and settings. **Test connection** creates one thread, then opens and closes that
+  thread's WebSocket (`briano.check_socket`) — no customer message is sent — and its result's
+  `step` (`rest` | `websocket`) says which address failed.
   Not verified against the real Briano API yet (no test token): the order "POST message, then
   open the socket" is Briano's documented one; if a fast answer can finish before the socket
   opens, the history read recovers it. Usage rows carry provider `briano`, model `briano`
@@ -884,6 +889,20 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   *Prices & markup* (back-dated to cover history); no invoice export (CSV/PDF) yet; no GEL.
   Same day: the **official-price lookup** button (§3/§4), and the rule that a call is charged
   by tokens or by audio/characters, never both.
+- **2026-11-29 — the Briano answer engine deployed, switched off everywhere.** Built from the
+  swift-chat session's decision (design notes in the chat workspace,
+  `docs/specs/briano/README.md`), as §3 describes. Every workspace stays on CQ until an
+  operator switches it. **To switch one on:** connect as the operator → that workspace's BOT
+  tab → *Answer engine* → Briano → REST URL, WebSocket URL, provider, token → Save → *Test
+  connection* (both addresses must pass) → tick *Briano answers this workspace's customers* →
+  Save → Autopilot on. On the CQ Chat droplet raise `CQ_TASK_CONCURRENCY` (e.g. 16). **To
+  switch it off:** untick that box (settings kept) or *Remove engine* (settings and token
+  deleted). **Not done:** no Briano
+  test token yet, so nothing has talked to the real service; the insurer still has to decide
+  the commitment policy, the link domains and where operator drafts come from; no price row for
+  provider `briano`. If *Test connection* fails only at the WebSocket step on the first real
+  try, Briano may refuse a socket for a conversation with no message yet — read its reason in
+  the result before changing code.
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.
