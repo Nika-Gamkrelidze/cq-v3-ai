@@ -82,8 +82,12 @@ SUGGEST_TOOL = {
             },
             "suggestions": {
                 "type": "array",
+                # No `maxItems`, and `minItems` only 0 or 1: Anthropic's strict mode refuses any
+                # other array bound with a 400 before the model runs. `maxItems: 4` sat here from
+                # the copilot's first commit and failed every draft request in ~0.4 s, 0 tokens.
+                # The directive asks for N drafts and `chat._normalize_suggestions` keeps at most
+                # N. Pinned for every strict tool by tests/test_tool_schemas.py.
                 "minItems": 1,
-                "maxItems": 4,
                 "items": {
                     "type": "object",
                     "properties": {

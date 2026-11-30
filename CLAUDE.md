@@ -399,7 +399,12 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   startup and only auto-migrates the column if `kb_chunks` is empty; otherwise it warns and you must
   re-embed. Changing embedding model/dim ⇒ re-embed every KB.
 - **Strict tool-use + array normalization everywhere** the model returns structured data. Preserve
-  this pattern in any new AI feature.
+  this pattern in any new AI feature. **Anthropic's strict mode refuses some JSON-Schema keywords
+  with a 400 before the model runs** — `maxItems`, `minItems` other than 0/1, `minimum`/`maximum`,
+  `minLength`/`maxLength` and the like — and the Anthropic adapter sends a schema as written. Put
+  a bound in the description and enforce it in code. `tests/test_tool_schemas.py` checks every
+  strict tool under `app/services`. (The copilot's `maxItems: 4` failed every operator draft from
+  July to 2026-11-30, in ~0.4 s with 0 tokens; the reason was only in the api log.)
 - **Tenant isolation via `client_id`.** Every tenant-scoped query filters by it. Malformed ids now
   return 400 (global `asyncpg.DataError` handler in `main.py`), not 500.
 - **Idempotent SQL migrations run on api startup** (`migrate.py` applies `analyzer.sql`, `kb.sql`,
