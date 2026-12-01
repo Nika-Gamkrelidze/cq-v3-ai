@@ -162,6 +162,8 @@ async def run_startup_migrations() -> list[str]:
         # chat_engines.sql: a workspace's other answer engine for the public bot (Briano).
         # After chat.sql, whose chat_conversations carries the per-conversation thread.
         await _apply(conn, "chat_engines.sql")
+        # kb_ask.sql: Ask the KB's question log (masked, 30 days). After clients exists.
+        await _apply(conn, "kb_ask.sql")
         # pricing.sql: the price list, the billing markup, and each call's cost stored on
         # llm_usage by trigger. LAST, always: its costing function takes the llm_usage row
         # type, so every column it reads must already exist.

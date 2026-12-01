@@ -184,6 +184,7 @@ export const en: Dict = {
   'cred.scope.turn': 'ingest customer messages for operator drafts',
   'cred.scope.suggest': 'read drafts and stream them',
   'cred.scope.answer': 'the public autopilot',
+  'cred.scope.kbask': 'Ask the KB: operators’ own questions to the knowledge base',
   'cred.scope.sync': 'mirror history and GDPR purge',
 
   'cred.name.ph': 'e.g. Intercom bridge',
@@ -540,6 +541,7 @@ export const ka: Dict = {
   'cred.scope.turn': 'მომხმარებლის შეტყობინებების მიღება ოპერატორის მონახაზებისთვის',
   'cred.scope.suggest': 'მონახაზების წაკითხვა და ნაკადით მიწოდება',
   'cred.scope.answer': 'საჯარო ავტოპილოტი',
+  'cred.scope.kbask': '„ჰკითხე ცოდნის ბაზას“: ოპერატორების კითხვები ცოდნის ბაზისთვის',
   'cred.scope.sync': 'ისტორიის სარკისებური ასლი და GDPR-ის მიხედვით წაშლა',
 
   'cred.name.ph': 'მაგ. Intercom-ის ხიდი',
@@ -892,6 +894,7 @@ export const ru: Dict = {
   'cred.scope.turn': 'приём сообщений клиентов для черновиков оператора',
   'cred.scope.suggest': 'чтение черновиков и их потоковая передача',
   'cred.scope.answer': 'публичный автопилот',
+  'cred.scope.kbask': '«Спросить базу знаний»: вопросы операторов к базе знаний',
   'cred.scope.sync': 'зеркалирование истории и удаление по GDPR',
 
   'cred.name.ph': 'напр. мост Intercom',

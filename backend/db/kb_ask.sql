@@ -1,0 +1,34 @@
+-- Ask the KB: an operator's own question to the workspace's knowledge base
+-- (services/kb_ask.py, routers/kb_ask.py, GLOSSARY.md "Ask the KB").
+--
+-- One row per question. The question is stored MASKED (personal IDs, card numbers and IBANs are
+-- replaced before the model or this table sees them) and for 30 days only (cq-worker's
+-- retention_purge). The answer itself is not stored: the row exists to show the workspace which
+-- questions its knowledge base could not answer, and to carry the operator's 👍/👎 and "copied".
+-- The conversation is never stored either — the caller sends the last few exchanges itself.
+-- Idempotent: applied on every api start by services/migrate.py.
+
+CREATE TABLE IF NOT EXISTS kb_ask_questions (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_id        uuid NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    integration_id   uuid NULL,
+    -- The caller's anonymous operator id, hashed: an id from the contact-centre system is
+    -- theirs, not ours, and this table outlives nothing but it still should not hold it raw.
+    operator_ref     text NULL,
+    question         text NOT NULL,
+    -- Lower-cased, whitespace-collapsed question: groups repeats on the Unanswered list.
+    question_key     text NOT NULL,
+    language         text NULL,
+    -- answered | not_found | conflict | truncated | error
+    outcome          text NOT NULL,
+    source_documents uuid[] NOT NULL DEFAULT '{}',
+    vote             smallint NULL CHECK (vote IN (-1, 1)),
+    copied           boolean NOT NULL DEFAULT false,
+    latency_ms       integer NULL,
+    created_at       timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS kb_ask_questions_client_created
+    ON kb_ask_questions (client_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS kb_ask_questions_created
+    ON kb_ask_questions (created_at);

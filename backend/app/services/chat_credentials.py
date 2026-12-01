@@ -49,7 +49,9 @@ KEY_PREFIX = "cqi_"
 # issued here. The predictable scope creep is "just let curation apply proposals directly",
 # which would make this credential exactly as dangerous as the plaintext tenant key it replaces —
 # applying a curation proposal must stay a tenant-admin-authenticated review action.
-SCOPES = ("chat:turn", "chat:suggest", "chat:answer", "chat:sync")
+# `kb:ask` (2026-12-01) is Ask the KB: an operator's own question, answered from the
+# workspace's documents. It READS the knowledge base and writes only its own question log.
+SCOPES = ("chat:turn", "chat:suggest", "chat:answer", "chat:sync", "kb:ask")
 
 # Never issuable, asserted at issuance time so a typo in an admin call cannot widen the grant.
 FORBIDDEN_SCOPE_PREFIXES = ("kb:write", "kb:delete", "scoring:write", "admin:")

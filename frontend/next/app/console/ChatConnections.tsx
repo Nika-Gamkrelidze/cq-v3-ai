@@ -38,6 +38,7 @@ const CRED_SCOPES: readonly (readonly [string, string])[] = [
   ['chat:suggest', 'cred.scope.suggest'],
   ['chat:answer', 'cred.scope.answer'],
   ['chat:sync', 'cred.scope.sync'],
+  ['kb:ask', 'cred.scope.kbask'],
 ];
 
 /** How long a rotated-out key keeps verifying. Long enough for a chat service to redeploy. */

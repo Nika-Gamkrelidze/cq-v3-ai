@@ -323,7 +323,8 @@ async def call_tool(*, feature: str, client_id: str | None, api_key: str, model:
                     on_progress: Callable[[int], None] | None = None,
                     actor: str | None = None, job_id: str | None = None,
                     conversation_id: str | None = None, turn_id: str | None = None,
-                    suggest_ref: str | None = None) -> dict:
+                    suggest_ref: str | None = None,
+                    on_json: Callable[[str], None] | None = None) -> dict:
     """The house forced-tool-use pattern: one tool, tool_choice pinned to it, strict schema.
 
     Returns the tool_use block's input as a plain dict. Raises LLMError if the model answered
@@ -350,15 +351,22 @@ async def call_tool(*, feature: str, client_id: str | None, api_key: str, model:
 
     `conversation_id` / `turn_id` / `suggest_ref` attribute a chat call to the conversation and
     the message that caused it (usage only; nothing else reads them).
+
+    `on_json(fragment)` (needs `stream=True`) hears the tool input's JSON as it is written, so a
+    caller can show an answer while it is still arriving (Ask the KB). The returned dict is
+    the same either way.
     """
     res = _with_model(await _resolve(client_id, api_key, model), model_override)
     adapter = _adapter(res)
     started = time.monotonic()
+    # Only passed when used: an adapter (or a test double) that predates it keeps working.
+    extra = {"on_json": on_json} if on_json is not None else {}
     async with _admit(feature, timeout_s=admit_timeout_s):
         try:
             result = await adapter.call_tool(
                 res, system=system, user=user, tool=tool, max_tokens=max_tokens,
-                cache_system=cache_system, stream=stream, on_progress=on_progress, opts=opts)
+                cache_system=cache_system, stream=stream, on_progress=on_progress, opts=opts,
+                **extra)
         except LLMError:
             _record(feature=feature, client_id=client_id, integration_id=integration_id,
                     model=res.model, usage=None,

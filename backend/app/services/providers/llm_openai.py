@@ -115,7 +115,7 @@ class OpenAIAdapter(HttpJsonAdapter):
     async def call_tool(self, res: Resolved, *, system: str, user: str, tool: dict,
                         max_tokens: int, cache_system: bool, stream: bool,
                         on_progress: Callable[[int], None] | None,
-                        opts: dict) -> ToolResult:
+                        opts: dict, on_json: Callable[[str], None] | None = None) -> ToolResult:
         headers = self._headers(res)
         body = self.tool_request(res, system=system, user=user, tool=tool,
                                  max_tokens=max_tokens, stream=stream)
@@ -126,7 +126,7 @@ class OpenAIAdapter(HttpJsonAdapter):
         # Same call over SSE: the tool arguments arrive as JSON fragments in
         # choices[0].delta.tool_calls[*].function.arguments; usage rides the final chunk
         # (stream_options.include_usage), which has an empty `choices`.
-        meter = ProgressMeter(on_progress)
+        meter = ProgressMeter(on_progress, on_json)
         fragments: list[str] = []
         finish: str | None = None
         model: str | None = None
@@ -142,7 +142,7 @@ class OpenAIAdapter(HttpJsonAdapter):
                     piece = (call.get("function") or {}).get("arguments")
                     if piece:
                         fragments.append(piece)
-                        meter.add_text(piece)
+                        meter.add_json(piece)
         found = _parse_arguments("".join(fragments))
         return ToolResult(input=found, usage=_usage(usage_block), stop_reason=_stop(finish, found),
                           model=model or res.model or "")

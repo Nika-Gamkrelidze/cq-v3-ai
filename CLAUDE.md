@@ -301,6 +301,24 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   open the socket" is Briano's documented one; if a fast answer can finish before the socket
   opens, the history read recovers it. Usage rows carry provider `briano`, model `briano`
   (`model_label`), `characters` = reply length; no price row exists until the operator adds one.
+- **Ask the KB** (2026-12-01; `services/kb_ask.py`, `routers/kb_ask.py`, `db/kb_ask.sql`,
+  contract **`docs/ASK_THE_KB.md`**, words in **`GLOSSARY.md`**). An operator of a workspace's
+  contact centre pastes a customer's question into their own system (first: TBC Pay's
+  `/operator` page) and gets a **Reply** (to paste or read aloud), **Operator steps** and up to
+  3 **Sources**, from ALL of the workspace's documents (internal ones included). The caller is
+  that system's SERVER with the workspace's chat connection holding the new scope **`kb:ask`**
+  (`POST /v1/ask`, `POST /v1/ask/{id}/feedback`); removing the scope switches it off, and the
+  bot's emergency stop does not. Events: `sources` (before any model call) → `reply` pieces
+  (the tool input streamed through the new `llm.call_tool(on_json=…)`, decoded by
+  `kb_ask.ReplyStream`) → `done` (authoritative). Rules the owner decided — do not drift: only
+  the knowledge base (no passages = `not_found`, zero tokens); two passages disagreeing = no
+  Reply (`conflict`); internal system names, paths and staff e-mails only in the steps; ID /
+  card / IBAN numbers masked (`kb_scan.mask_personal`) before the model and the table see the
+  question; no length limit (only `MAX_TOKENS`); the bot's model; 60 a minute per workspace,
+  20 per operator; the question stored masked for 30 days (worker `retention_purge`), the
+  answer and the conversation never. The workspace sees **Unanswered questions** (KB tab:
+  not found / conflict / cut off / 👎, grouped) with "Add to KB". `/usage` group `ask`.
+  nginx has its own unbuffered `location ^~ /api/v1/ask` in BOTH server files.
 - **KB curation loop** (`routers/curation.py`, `services/curation/{miner,cluster,propose,apply,
   runner}.py`, `db/curation.sql`, run by `cq-worker`): nightly, per tenant (staggered 02:00–05:00
   UTC), chat turns + call transcripts are mined → clustered → turned into KB **add / update /
@@ -928,6 +946,14 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   provider `briano`. If *Test connection* fails only at the WebSocket step on the first real
   try, Briano may refuse a socket for a conversation with no message yet — read its reason in
   the result before changing code.
+- **2026-12-01 — Ask the KB, CQ side.** The owner asked for an endpoint per workspace so
+  operators can ask the knowledge base and copy or read the answer, first on TBC Pay's
+  `/operator` page (a separate project; its session was not open, so that side is not built).
+  Decided in a grilling session (all recommendations accepted, then "no sentence limits —
+  some data is big"); built as §3 describes. **Not done:** the TBC Pay panel and its server
+  relay; nothing has called it with a real model (tests fake the model); the console must give
+  the workspace's chat connection `kb:ask` before anyone can use it; no price row needed (it
+  bills as the bot's model).
 - **2026-12-01 — the KB import scans before it imports.** The owner uploaded TBC Pay's receipt
   procedure (a confidential two-column Georgian PDF) and asked whether the import handles it: the
   text came out perfectly, but the plain chunker cut rules at page ends (rule N2's "not allowed"

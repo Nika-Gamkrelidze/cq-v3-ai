@@ -120,7 +120,7 @@ class GeminiAdapter(HttpJsonAdapter):
     async def call_tool(self, res: Resolved, *, system: str, user: str, tool: dict,
                         max_tokens: int, cache_system: bool, stream: bool,
                         on_progress: Callable[[int], None] | None,
-                        opts: dict) -> ToolResult:
+                        opts: dict, on_json: Callable[[str], None] | None = None) -> ToolResult:
         headers = self._headers(res)
         body = self.tool_request(system=system, user=user, tool=tool, max_tokens=max_tokens)
         if not stream:
@@ -135,7 +135,7 @@ class GeminiAdapter(HttpJsonAdapter):
         # Same call over SSE. A function call tends to arrive whole in one chunk (Gemini does
         # not fragment the args JSON the way Anthropic and OpenAI do), so the meter mostly
         # jumps once; text parts, if the model writes any, are counted as they come.
-        meter = ProgressMeter(on_progress)
+        meter = ProgressMeter(on_progress, on_json)
         found: dict | None = None
         finish: str | None = None
         meta: dict | None = None
@@ -152,7 +152,7 @@ class GeminiAdapter(HttpJsonAdapter):
                 if isinstance(call, dict) and call.get("name") == tool["name"] and found is None:
                     args = call.get("args")
                     found = args if isinstance(args, dict) else {}
-                    meter.add_text(json.dumps(found, ensure_ascii=False))
+                    meter.add_json(json.dumps(found, ensure_ascii=False))
                 elif part.get("text"):
                     meter.add_text(part["text"])
         return ToolResult(input=found, usage=_usage(meta), stop_reason=_stop(finish, found),

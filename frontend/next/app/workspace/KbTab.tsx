@@ -20,8 +20,10 @@ import { Import } from './kb/Import';
 import { Maint } from './kb/Maint';
 import { Overview } from './kb/Overview';
 import { Retrieval } from './kb/Retrieval';
+import { Unanswered } from './kb/Unanswered';
 
-type Section = 'overview' | 'documents' | 'import' | 'chunks' | 'retrieval' | 'duplicates' | 'activity' | 'maint';
+type Section = 'overview' | 'documents' | 'import' | 'chunks' | 'retrieval' | 'duplicates' | 'activity'
+  | 'unanswered' | 'maint';
 
 const SECTIONS: { key: Section; label: string }[] = [
   { key: 'overview', label: 'kba.tab.overview' },
@@ -31,6 +33,7 @@ const SECTIONS: { key: Section; label: string }[] = [
   { key: 'retrieval', label: 'pg.tab.retrieval' },
   { key: 'duplicates', label: 'kba.tab.duplicates' },
   { key: 'activity', label: 'kba.tab.activity' },
+  { key: 'unanswered', label: 'kb.ask.tab' },
   { key: 'maint', label: 'tkb.tab.maint' },
 ];
 
@@ -42,6 +45,12 @@ export function KbTab({ on, gen }: { on: boolean; gen: number }) {
   const [chunkReq, setChunkReq] = useState<ChunkRequest>({ id: '', seq: 0 });
   /** Bumped by an import, so the documents list reloads without re-fetching everything else. */
   const [docGen, setDocGen] = useState(0);
+  /** An Unanswered question sent to Import → Paste text (`seq` re-fires the same text). */
+  const [prefill, setPrefill] = useState<{ text: string; seq: number }>({ text: '', seq: 0 });
+  const addToKb = useCallback((question: string) => {
+    setPrefill(prev => ({ text: question, seq: prev.seq + 1 }));
+    setSec('import');
+  }, []);
 
   const openChunksFor = useCallback((docId: string) => {
     setChunkReq(prev => ({ id: docId, seq: prev.seq + 1 }));
@@ -70,7 +79,7 @@ export function KbTab({ on, gen }: { on: boolean; gen: number }) {
         <Documents on={shown('documents')} gen={gen} reload={docGen} onChunks={openChunksFor} />
       </div>
       <div className={sec === 'import' ? undefined : 'hidden'}>
-        <Import onImported={() => setDocGen(v => v + 1)} />
+        <Import onImported={() => setDocGen(v => v + 1)} prefill={prefill} />
       </div>
       <div className={sec === 'chunks' ? undefined : 'hidden'}>
         <Chunks on={shown('chunks')} gen={gen} req={chunkReq} />
@@ -83,6 +92,9 @@ export function KbTab({ on, gen }: { on: boolean; gen: number }) {
       </div>
       <div className={sec === 'activity' ? undefined : 'hidden'}>
         <Activity on={shown('activity')} gen={gen} />
+      </div>
+      <div className={sec === 'unanswered' ? undefined : 'hidden'}>
+        <Unanswered on={shown('unanswered')} gen={gen} onAdd={addToKb} />
       </div>
       <div className={sec === 'maint' ? undefined : 'hidden'}>
         <Maint on={shown('maint')} gen={gen} />

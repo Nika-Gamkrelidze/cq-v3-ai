@@ -32,7 +32,11 @@ const CSV_SAMPLES: Sample[] = [
 ];
 const ACCEPT = '.pdf,.docx,.xlsx,.xlsm,.csv,.txt,.md';
 
-export function Import({ onImported }: { onImported: () => void }) {
+export function Import({ onImported, prefill }: {
+  onImported: () => void;
+  /** Text handed over by Unanswered questions → "Add to KB": opens Paste text with it. */
+  prefill?: { text: string; seq: number };
+}) {
   const ws = useWs();
   const { t } = ws;
   const { lang } = useI18n();
@@ -46,6 +50,13 @@ export function Import({ onImported }: { onImported: () => void }) {
   const [restructure, setRestructure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; kind: '' | 'ok' | 'err' }>({ text: '', kind: '' });
+
+  useEffect(() => {
+    if (!prefill || !prefill.seq) return;
+    setMode('text');
+    setTitle(prefill.text.split('\n')[0].slice(0, 120));
+    setText(`${prefill.text}\n\n`);
+  }, [prefill]);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const csvRef = useRef<HTMLInputElement>(null);

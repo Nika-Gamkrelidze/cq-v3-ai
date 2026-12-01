@@ -51,7 +51,7 @@ import time
 
 from . import db
 from .config import settings
-from .services import (audio_convert, chat_store, health_metrics, kb_reembed, noc_history,
+from .services import (audio_convert, chat_store, health_metrics, kb_ask, kb_reembed, noc_history,
                        retention, settings_store)
 from .services.curation import apply as curation_apply
 from .services.curation import runner as curation_runner
@@ -363,8 +363,12 @@ async def _kb_reembed_pass() -> None:
 
 
 async def _retention_purge() -> None:
-    """Delete anonymous submissions past their retention deadline (files, then rows)."""
+    """Delete anonymous submissions past their retention deadline (files, then rows), and Ask the
+    KB questions older than 30 days (kb_ask.RETENTION_DAYS — the owner's decision, 2026-12-01)."""
     await retention.purge_expired()
+    deleted = await kb_ask.purge(kb_ask.RETENTION_DAYS)
+    if deleted:
+        log.info("kb_ask purge: %s question(s) older than %s day(s)", deleted, kb_ask.RETENTION_DAYS)
 
 
 async def _convert_sweep() -> None:

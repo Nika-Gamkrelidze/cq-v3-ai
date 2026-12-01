@@ -242,6 +242,41 @@ def personal_data(text: str) -> tuple[dict, list[str]]:
     return counts, list(dict.fromkeys(samples))[:3]
 
 
+MASK_ID, MASK_CARD, MASK_IBAN = "[ID]", "[CARD]", "[IBAN]"
+
+
+def mask_personal(text: str) -> tuple[str, int]:
+    """(text with personal IDs / card numbers / IBANs replaced by [ID] / [CARD] / [IBAN], how
+    many were replaced). The same detectors as `personal_data`, so "what the scan reports" and
+    "what Ask the KB never lets a model or a table see" cannot drift apart."""
+    count = 0
+
+    def _iban(m):
+        nonlocal count
+        if not _iban_ok(m.group()):
+            return m.group()
+        count += 1
+        return MASK_IBAN
+
+    def _card(m):
+        nonlocal count
+        digits = re.sub(r"\D", "", m.group())
+        if 13 <= len(digits) <= 19 and len(set(digits)) > 1 and _luhn(digits):
+            count += 1
+            return MASK_CARD
+        return m.group()
+
+    def _pid(m):
+        nonlocal count
+        count += 1
+        return MASK_ID
+
+    out = _IBAN.sub(_iban, text or "")
+    out = _CARD.sub(_card, out)
+    out = _PERSONAL_ID.sub(_pid, out)
+    return out, count
+
+
 def _letters(text: str) -> tuple[int, int]:
     geo = len(re.findall(r"[Ⴀ-ჿᲐ-Ჿ]", text))
     latin = len(re.findall(r"[A-Za-z]", text))

@@ -180,6 +180,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "crm": ("crm_fill",),
     "bot": ("autopilot", "triage", "handoff"),
     "copilot": ("copilot",),
+    "ask": ("kb_ask",),
     "tts": ("tts",),
     "kb": ("kb_restructure", "curation_propose"),
     "rubric": ("scoring_import",),

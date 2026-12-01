@@ -156,22 +156,45 @@ class ProgressMeter:
 
     `exact()` folds in a provider's own cumulative figure when one arrives early, taking
     whichever source has seen more so the number can never run backwards.
+
+    `on_json` (optional) is handed the RAW fragments of the tool input's JSON as they arrive
+    (`add_json`), for a caller that shows the answer while it is being written (Ask the KB).
+    Text the model writes outside the tool call goes through `add_text` and is never passed
+    to it. Guarded the same way: a callback that raises is dropped and the call carries on.
     """
 
-    def __init__(self, on_progress: Callable[[int], None] | None) -> None:
+    def __init__(self, on_progress: Callable[[int], None] | None,
+                 on_json: Callable[[str], None] | None = None) -> None:
         self._cb = on_progress
+        self._json_cb = on_json
         self.tokens = 0.0
         self._sent = 0
-        self.dead = on_progress is None
+        self._progress_dead = on_progress is None
+
+    @property
+    def dead(self) -> bool:
+        return self._progress_dead and self._json_cb is None
 
     def add_text(self, chunk: str | None) -> None:
-        if self.dead or not chunk:
+        if self._progress_dead or not chunk:
             return
         self.tokens += estimate_tokens(chunk)
         self._emit()
 
+    def add_json(self, chunk: str | None) -> None:
+        """A fragment of the tool input's JSON: counted like text, and forwarded."""
+        if not chunk:
+            return
+        if self._json_cb is not None:
+            try:
+                self._json_cb(chunk)
+            except Exception as exc:  # noqa: BLE001 — a broken listener must not fail the call
+                log.warning("call_tool on_json failed; live text dropped: %s", exc)
+                self._json_cb = None
+        self.add_text(chunk)
+
     def exact(self, count: Any) -> None:
-        if self.dead or not isinstance(count, int) or count <= self.tokens:
+        if self._progress_dead or not isinstance(count, int) or count <= self.tokens:
             return
         self.tokens = float(count)
         self._emit()
@@ -185,7 +208,7 @@ class ProgressMeter:
             self._cb(count)  # type: ignore[misc]
         except Exception as exc:  # noqa: BLE001 — a broken bar must not fail the call
             log.warning("call_tool on_progress failed; progress dropped: %s", exc)
-            self.dead = True
+            self._progress_dead = True
 
 
 # --------------------------------------------------------------------------- #
@@ -221,9 +244,11 @@ class LLMAdapter(ABC):
     async def call_tool(self, res: Resolved, *, system: str, user: str, tool: dict,
                         max_tokens: int, cache_system: bool, stream: bool,
                         on_progress: Callable[[int], None] | None,
-                        opts: dict) -> ToolResult:
+                        opts: dict, on_json: Callable[[str], None] | None = None) -> ToolResult:
         """One forced tool call. `tool` is in the house (Anthropic) shape —
-        {name, description, input_schema, strict?} — and the adapter translates it."""
+        {name, description, input_schema, strict?} — and the adapter translates it.
+        `on_json` (with `stream=True`) receives the tool input's JSON fragments as they
+        arrive; see `ProgressMeter`."""
 
     @abstractmethod
     def stream_text(self, res: Resolved, *, system: str, user: str, max_tokens: int,

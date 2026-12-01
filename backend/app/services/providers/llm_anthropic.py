@@ -85,7 +85,11 @@ async def _stream_progress(st, meter: ProgressMeter) -> None:
         etype = getattr(event, "type", None)
         if etype == "content_block_delta":
             delta = getattr(event, "delta", None)
-            meter.add_text(getattr(delta, "partial_json", None) or getattr(delta, "text", None))
+            part = getattr(delta, "partial_json", None)
+            if part:
+                meter.add_json(part)            # the tool input, as it is written
+            else:
+                meter.add_text(getattr(delta, "text", None))
         elif etype == "message_delta":
             meter.exact(getattr(getattr(event, "usage", None), "output_tokens", None))
         if meter.dead:
@@ -113,7 +117,7 @@ class AnthropicAdapter(LLMAdapter):
     async def call_tool(self, res: Resolved, *, system: str, user: str, tool: dict,
                         max_tokens: int, cache_system: bool, stream: bool,
                         on_progress: Callable[[int], None] | None,
-                        opts: dict) -> ToolResult:
+                        opts: dict, on_json: Callable[[str], None] | None = None) -> ToolResult:
         """`stream=True` transports the SAME call over SSE and collects the final message —
         the result is identical. It exists because Anthropic drops long NON-streaming
         requests ("Request timed out or interrupted... long-requests"): a big model writing
@@ -132,8 +136,8 @@ class AnthropicAdapter(LLMAdapter):
         try:
             if stream:
                 async with cl.messages.stream(**kwargs) as st:
-                    if on_progress is not None:
-                        await _stream_progress(st, ProgressMeter(on_progress))
+                    if on_progress is not None or on_json is not None:
+                        await _stream_progress(st, ProgressMeter(on_progress, on_json))
                     message = await st.get_final_message()
             else:
                 message = await cl.messages.create(**kwargs)

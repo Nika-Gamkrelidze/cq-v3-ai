@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import db
 from .routers import (admin, ai_admin, ai_tenant, analyze, auth, calls, chat, chat_config,
-                     convert, crm, curation, kb, kb_admin, noc_history as noc_history_router,
+                     convert, crm, curation, kb, kb_admin, kb_ask, noc_history as noc_history_router,
                      partner, recordings, scoring, sentiment, tenants,
                      transcription as transcription_router, tts, usage_admin)
 from .config import settings
@@ -359,6 +359,9 @@ app.include_router(tts.router, prefix="/v1")       # /v1/tts, /v1/voices, /v1/la
 # to be declared inline here — it moved into the router unchanged and still answers at
 # `/v1/chat/health`, which the post-deploy smoke and the proxy test both depend on.
 app.include_router(chat.router)                    # /v1/chat/turns, /v1/chat/stream, ...
+# Ask the KB: /v1/ask (+ /feedback) for a chat connection holding kb:ask, and the workspace's
+# /kb/ask/unanswered list. Included once, outside the /v1 prefix (it declares both itself).
+app.include_router(kb_ask.router)
 
 # ---- KB curation review queue (ADR endpoint 11) ----------------------------
 # Declares BOTH its surfaces internally (tenant `/v1/curation/*` + the superadmin mirror
