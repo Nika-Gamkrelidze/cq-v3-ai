@@ -84,9 +84,15 @@ def extract_text(filename: str, content_type: str, data: bytes) -> str:
 
 
 def _pdf_text(data: bytes) -> str:
+    return "\n\n".join(pdf_pages(data))
+
+
+def pdf_pages(data: bytes) -> list[str]:
+    """Each page's text, in order. `kb_scan` reads pages separately to find running headers,
+    sentences cut at a page end and pages with no text layer."""
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(data))
-    return "\n\n".join((page.extract_text() or "") for page in reader.pages)
+    return [(page.extract_text() or "") for page in reader.pages]
 
 
 def _docx_text(data: bytes) -> str:
@@ -293,8 +299,11 @@ async def ingest_document(doc_id: str, client_id: str, source_type: str,
             full_text = "\n\n".join(contents)
         else:
             full_text = text or ""
-            # Pure-CPU string walk over a document that can be megabytes: off the loop.
-            contents = await asyncio.to_thread(chunk_text, full_text)
+            # Section-aware: numbered rules and notes are kept whole, and a piece that starts
+            # inside a section carries the section's title (kb_structure's docstring has the
+            # document that made this necessary). Pure CPU over up to megabytes: off the loop.
+            from .kb_structure import chunk_structured
+            contents = await asyncio.to_thread(chunk_structured, full_text)
             metas = [dict(base_metadata) for _ in contents]
 
         ms = int((time.monotonic() - started) * 1000)

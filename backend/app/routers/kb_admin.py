@@ -14,7 +14,6 @@ Paths, request bodies and response shapes are unchanged: `frontend/public/kb-adm
 live consumer of every route below. Ingestion (upload/text/csv) stays here rather than in the
 shared service because it is background-task shaped and the two surfaces already had it.
 """
-import asyncio
 import json
 import uuid
 
@@ -24,8 +23,9 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from ..db import pool
-from ..services import kb_console, kb_events, kb_ingest, kb_restructure
+from ..services import kb_console, kb_events, kb_ingest
 from ..services.auth import Principal, resolve_principal
+from . import kb as kb_router
 from .kb import count_public_documents
 
 router = APIRouter(prefix="/admin/kb", tags=["kb-admin"])
@@ -196,37 +196,28 @@ async def _new_doc(tid, doc_type, title, source_type, source_uri, metadata, tags
 @router.post("/{tenant_id}/documents/upload")
 async def upload(bg: BackgroundTasks, tid: str = Depends(scope), file: UploadFile = File(...),
                  doc_type: str = Form("document"), title: str = Form(""),
-                 tags: str = Form(""), metadata: str = Form(""), restructure: str = Form("")):
+                 tags: str = Form(""), metadata: str = Form(""), restructure: str = Form(""),
+                 check: str = Form(""), fix: str = Form("")):
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
     if len(data) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="File exceeds 25 MB limit")
     meta = _parse_json(metadata, {})
-    try:
-        # pypdf/python-docx parsing is synchronous and CPU-bound; running it inline here
-        # blocked the single event loop for the whole parse, stalling every other request
-        # (same fix as routers/kb.py — an operator upload is no cheaper than a tenant one).
-        text = await asyncio.to_thread(
-            kb_ingest.extract_text, file.filename, file.content_type, data)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=422, detail=f"Could not read file: {exc}")
     want_ai = restructure.strip().lower() in ("1", "true", "yes", "on")
-    # Same upload-time rejections as the tenant route: knowable-now failures are not
-    # deferred to a background error the operator has to hunt for.
-    if not text.strip():
-        raise HTTPException(status_code=422, detail=(
-            "No readable text found in the file. If this is a scanned document, run OCR "
-            "or export a text-based version, then import again."))
-    if want_ai and len(text) > kb_restructure.MAX_INPUT_CHARS:
-        raise HTTPException(status_code=422, detail=kb_restructure.OVERSIZE_MESSAGE)
-    doc_id = await _new_doc(tid, doc_type, title or file.filename, "file", file.filename, meta, _tags(tags))
+    # The same read + clean + pre-import scan as the tenant route (routers/kb.py), including
+    # the 409 a `check` upload gets when the scan finds something to decide about.
+    text, report = await kb_router.scanned_upload(
+        tid, file.filename, file.content_type, data, restructure=want_ai,
+        check=kb_router._flag(check), fix=kb_router._flag(fix))
+    doc_id = await _new_doc(tid, doc_type, title or file.filename, "file", file.filename,
+                            kb_router.scan_metadata(meta, report), _tags(tags))
     ev = await kb_events.log(tid, "import", document_id=doc_id, method="file", status="pending",
                              actor=ACTOR,
-                             detail=(title or file.filename) + (" [AI]" if want_ai else ""))
+                             detail=kb_router.import_detail(title or file.filename, want_ai, report))
     bg.add_task(kb_ingest.ingest_document, doc_id, tid, "file", text=text, base_metadata=meta,
                 event_id=ev, restructure=want_ai)
-    return {"id": doc_id, "status": "pending"}
+    return {"id": doc_id, "status": "pending", "scan": report}
 
 
 class TextImport(BaseModel):

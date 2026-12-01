@@ -8,9 +8,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tip } from '@/components/ui/Tip';
 import { toast } from '@/components/ui/Toast';
-import { apiGet, apiMessage, apiUpload } from '@/lib/session';
+import { ApiError, apiGet, apiMessage, apiUpload } from '@/lib/session';
 import { useI18n } from '@/lib/useI18n';
 import { SCOPE, useWs } from '../ctx';
+import { askScanDecision, cleanedNotes, scanStop, type ScanReport } from './ScanDialog';
 
 type Mode = 'file' | 'text' | 'csv';
 
@@ -126,34 +127,58 @@ export function Import({ onImported }: { onImported: () => void }) {
         if (!files.length) throw new Error(t('kb.needfile'));
         wantAI = mode !== 'csv' && restructure;
         const failed: string[] = [];
+        const skipped: string[] = [];
+        const cleaned: string[] = [];
         const made: string[] = [];
         for (let i = 0; i < files.length; i++) {
           setMsg({ text: t('kb.files.progress', { done: i + 1, total: files.length }), kind: '' });
-          const fd = new FormData();
-          fd.append('file', files[i]);
-          fd.append('doc_type', type);
-          fd.append('title', files.length === 1 ? title.trim() : '');
-          fd.append('tags', tags.trim());
-          fd.append('metadata', JSON.stringify(parsedMeta));
-          if (wantAI) fd.append('restructure', '1');
-          try {
-            const dd = await apiUpload<{ id?: string }>(
-              `/kb/documents/${mode === 'csv' ? 'csv' : 'upload'}`, fd, { scope: SCOPE });
-            if (dd && dd.id) made.push(dd.id);
-          } catch (err) {
-            ws.funnel(err);
-            failed.push(`${files[i].name} — ${apiMessage(err, t)}`);
+          /* The pre-import scan (kb_scan.py) runs on every file upload. `check` asks it to stop
+             with a 409 when it finds something that could mislead the KB; the dialog then asks
+             the uploader, and the re-send carries the decision. CSV rows are not scanned. */
+          let attempt = { check: mode !== 'csv', fix: false };
+          for (let tries = 0; tries < 3; tries++) {
+            const fd = new FormData();
+            fd.append('file', files[i]);
+            fd.append('doc_type', type);
+            fd.append('title', files.length === 1 ? title.trim() : '');
+            fd.append('tags', tags.trim());
+            fd.append('metadata', JSON.stringify(parsedMeta));
+            if (wantAI) fd.append('restructure', '1');
+            if (attempt.check) fd.append('check', '1');
+            if (attempt.fix) fd.append('fix', '1');
+            try {
+              const dd = await apiUpload<{ id?: string; scan?: ScanReport }>(
+                `/kb/documents/${mode === 'csv' ? 'csv' : 'upload'}`, fd, { scope: SCOPE });
+              if (dd && dd.id) made.push(dd.id);
+              if (cleanedNotes(dd?.scan)) cleaned.push(files[i].name);
+              break;
+            } catch (err) {
+              const report = err instanceof ApiError && err.status === 409 ? scanStop(err.body) : null;
+              if (report) {
+                const decision = await askScanDecision(report, files[i].name, wantAI);
+                if (!decision) { skipped.push(t('kb.scan.skipped', { file: files[i].name })); break; }
+                attempt = { check: !decision.force, fix: decision.fix };
+                continue;
+              }
+              ws.funnel(err);
+              failed.push(`${files[i].name} — ${apiMessage(err, t)}`);
+              break;
+            }
           }
         }
+        const extra = [
+          ...skipped,
+          ...cleaned.map(f => t('kb.scan.cleaned', { file: f })),
+        ].join(' · ');
         if (failed.length) {
           setMsg({
-            text: `${t('kb.files.done', { n: made.length })} ${t('kb.files.failed')} ${failed.join(' · ')}`,
+            text: `${t('kb.files.done', { n: made.length })} ${t('kb.files.failed')} ${failed.join(' · ')}${extra ? ' · ' + extra : ''}`,
             kind: 'err',
           });
           toast(t('toast.error'), 'err');
         } else {
-          setMsg({ text: t('kb.files.done', { n: made.length }), kind: 'ok' });
-          toast(t('toast.imported'), 'ok');
+          setMsg({ text: `${t('kb.files.done', { n: made.length })}${extra ? ' ' + extra : ''}`, kind: made.length ? 'ok' : '' });
+          if (made.length) toast(t('toast.imported'), 'ok');
         }
         if (wantAI) made.forEach(id => void pollRestr(id));
       }

@@ -34,7 +34,6 @@ are audited: every mutation writes a `kb_events` row whose actor is `tenant:<use
 login and `tenant:apikey` for a server-to-server key, so the activity log can tell a person
 clicking a button apart from a script.
 """
-import asyncio
 import json
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, Form, HTTPException,
@@ -43,7 +42,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ..db import pool
-from ..services import kb_console, kb_events, kb_ingest, kb_restructure, retrieval
+from ..services import kb_console, kb_events, kb_ingest, kb_restructure, kb_scan, retrieval
 from ..services.auth import Principal, resolve_principal
 
 router = APIRouter(prefix="/kb", tags=["kb"])
@@ -144,9 +143,14 @@ async def upload_document(
     tags: str = Form(""),
     metadata: str = Form(""),
     restructure: str = Form(""),
+    check: str = Form(""),
+    fix: str = Form(""),
     client_id: str = Depends(require_tenant),
     actor: str = Depends(tenant_actor),
 ):
+    """`check=1`: stop with 409 + the scan report when the pre-import scan finds a problem
+    (the workspace UI sends it; the partner API default is off, so existing callers are not
+    broken). `fix=1`: apply the scan's automatic fixes (drop version-history pages)."""
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
@@ -170,29 +174,56 @@ async def upload_document(
         bg.add_task(kb_ingest.ingest_document, doc_id, client_id, "csv",
                     csv_bytes=data, base_metadata=meta, event_id=ev)
         return {"id": doc_id, "status": "pending", "title": title or file.filename}
-    try:
-        # pypdf/python-docx parsing is synchronous and CPU-bound; running it inline here
-        # blocked the single event loop for the whole parse, stalling every other request.
-        text = await asyncio.to_thread(
-            kb_ingest.extract_text, file.filename, file.content_type, data)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=422, detail=f"Could not read file: {exc}")
-    # Failures knowable NOW are rejected NOW — not stored minutes later as a background
-    # error the uploader has to go hunting for in the documents list.
-    if not text.strip():
-        raise HTTPException(status_code=422, detail=(
-            "No readable text found in the file. If this is a scanned document, run OCR "
-            "or export a text-based version, then import again."))
-    if want_ai and len(text) > kb_restructure.MAX_INPUT_CHARS:
-        raise HTTPException(status_code=422, detail=kb_restructure.OVERSIZE_MESSAGE)
+    # Read, clean and scan (services/kb_scan.py). Failures knowable NOW are rejected NOW — not
+    # stored minutes later as a background error the uploader has to go hunting for.
+    text, report = await scanned_upload(client_id, file.filename, file.content_type, data,
+                                        restructure=want_ai, check=_flag(check), fix=_flag(fix))
     doc_id = await _create_doc(client_id, doc_type, title or file.filename, "file",
-                               file.filename, meta, tag_list)
+                               file.filename, scan_metadata(meta, report), tag_list)
     ev = await kb_events.log(client_id, "import", document_id=doc_id, method="file",
                              status="pending", actor=actor,
-                             detail=(title or file.filename) + (" [AI]" if want_ai else ""))
+                             detail=import_detail(title or file.filename, want_ai, report))
     bg.add_task(kb_ingest.ingest_document, doc_id, client_id, "file", text=text,
                 base_metadata=meta, restructure=want_ai, event_id=ev)
-    return {"id": doc_id, "status": "pending", "title": title or file.filename}
+    return {"id": doc_id, "status": "pending", "title": title or file.filename, "scan": report}
+
+
+def _flag(value: str) -> bool:
+    return (value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+async def scanned_upload(client_id: str, filename: str, content_type: str, data: bytes, *,
+                         restructure: bool, check: bool, fix: bool) -> tuple[str, dict]:
+    """`kb_scan.prepare_upload` in HTTP terms. Shared with routers/kb_admin.py.
+
+    A finding that needs the uploader's decision is a 409 whose `detail` is an object:
+    `{message, code: "kb_scan_stop", scan: <report>}` — the workspace shows the findings and
+    re-sends with `check` off ("Import anyway") and/or `fix` on."""
+    try:
+        return await kb_scan.prepare_upload(
+            client_id=client_id, filename=filename, content_type=content_type, data=data,
+            restructure=restructure, check=check, fix=fix,
+            max_ai_chars=kb_restructure.MAX_INPUT_CHARS)
+    except kb_scan.ScanReject as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+    except kb_scan.ScanStop as exc:
+        raise HTTPException(status_code=409, detail={
+            "message": "The document was not imported: the scan found problems that could "
+                       "mislead the knowledge base. Fix the file, or import it anyway.",
+            "code": "kb_scan_stop", "scan": exc.report}) from exc
+
+
+def scan_metadata(meta: dict, report: dict) -> dict:
+    """The document row's metadata: the uploader's own keys plus what the scan said. The
+    chunks keep only the uploader's keys (`base_metadata`)."""
+    return {**(meta if isinstance(meta, dict) else {}), "import_scan": kb_scan.summary(report)}
+
+
+def import_detail(name: str, ai: bool, report: dict) -> str:
+    detail = name + (" [AI]" if ai else "")
+    if report.get("forced"):
+        detail += " [imported despite: " + ", ".join(report["forced"]) + "]"
+    return detail
 
 
 class TextDoc(BaseModel):

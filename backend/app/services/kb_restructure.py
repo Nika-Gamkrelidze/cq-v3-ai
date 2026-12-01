@@ -34,7 +34,7 @@ import asyncio
 import logging
 import re
 
-from . import llm, settings_store
+from . import kb_structure, llm, settings_store
 
 log = logging.getLogger("cq")
 
@@ -121,18 +121,24 @@ SYSTEM = (
     "- Keep EVERY name variant: when a product/section has names in two languages "
     "(e.g. 'იპოთეკური სესხი (Mortgage Loan)'), every entry for it must carry both.\n"
     "- One fact per entry: never bundle unrelated values (a phone number and a URL) "
-    "into one entry."
+    "into one entry.\n"
+    "- Keep every condition EXACTLY: negations and prohibitions (not, never, not allowed, "
+    "prohibited, არ, დაუშვებელია, აკრძალულია, не, запрещено, нельзя), 'only' (მხოლოდ, "
+    "только), limits, exceptions and who may do what. Never turn a prohibition into a "
+    "permission, and never drop the condition a rule depends on.\n"
+    "- Numbered rules and notes (3.1, 5.1.2, N1, 'Note:'/'შენიშვნა:') are one entry each; "
+    "put the rule's number and its section title in the topic.\n"
+    "- A rule that continues from an earlier part of the document is still one complete "
+    "entry: state the whole rule."
 )
 
 
-def _segments(text: str, limit: int = SEGMENT_CHARS) -> list[str]:
-    """Split on line boundaries into <= limit pieces (a table row never splits)."""
-    lines = text.splitlines()
+def _line_pack(text: str, limit: int) -> list[str]:
+    """Lines packed into <= limit pieces; a single over-long line is its own piece."""
     out: list[str] = []
     buf: list[str] = []
     size = 0
-    for line in lines:
-        # +1 for the newline; an oversized single line still becomes its own segment.
+    for line in text.splitlines():
         if buf and size + len(line) + 1 > limit:
             out.append("\n".join(buf))
             buf, size = [], 0
@@ -140,7 +146,35 @@ def _segments(text: str, limit: int = SEGMENT_CHARS) -> list[str]:
         size += len(line) + 1
     if buf:
         out.append("\n".join(buf))
-    return [s for s in out if s.strip()]
+    return out
+
+
+def _sections(text: str, limit: int = SEGMENT_CHARS) -> list[tuple[str, str]]:
+    """(segment, section title in force at its start). Segments are made of WHOLE items
+    (kb_structure.blocks: numbered rules, notes, paragraphs), so a rule is never split
+    between two model calls unless it alone is longer than a segment — and then it splits
+    between lines, as before (a table row never splits)."""
+    out: list[tuple[str, str]] = []
+    buf: list[str] = []
+    buf_section = ""
+    size = 0
+    for b in kb_structure.blocks(text):
+        pieces = [b.text] if len(b.text) <= limit else _line_pack(b.text, limit)
+        for piece in pieces:
+            if buf and size + len(piece) + 2 > limit:
+                out.append(("\n\n".join(buf), buf_section))
+                buf, size = [], 0
+            if not buf:
+                buf_section = "" if b.heading else b.section
+            buf.append(piece)
+            size += len(piece) + 2
+    if buf:
+        out.append(("\n\n".join(buf), buf_section))
+    return [(s, sec) for s, sec in out if s.strip()]
+
+
+def _segments(text: str, limit: int = SEGMENT_CHARS) -> list[str]:
+    return [s for s, _ in _sections(text, limit)]
 
 
 def _bisect(seg: str) -> list[str]:
@@ -256,6 +290,47 @@ def _missing_tokens(source: str, output: str) -> dict[str, str]:
     return missing
 
 
+# ---- restriction verification ------------------------------------------------
+# Numbers surviving is not enough: a rewrite that keeps every value can still turn "it is NOT
+# allowed to hand the receipt to another person" into "the receipt is handed to another
+# person". The words that carry a prohibition or a restriction are counted in the source and
+# in the entries; the entries must say each of them at least as often as the source does
+# (entries repeat context, so they normally say it MORE often). A shortfall gets the same
+# treatment as a lost number: the source lines go into the repair call, and a shortfall that
+# survives the repair fails the import with the rules named.
+_RESTRICTIONS: tuple[tuple[str, re.Pattern], ...] = tuple(
+    (label, re.compile(rx, re.IGNORECASE)) for label, rx in (
+        ("დაუშვებელ", r"დაუშვებელ"),
+        ("აკრძალ", r"აკრძალ"),
+        ("არ შეიძლება", r"არ\s+შეიძლება"),
+        ("არ დაიშვება", r"არ\s+დაიშვება"),
+        ("მხოლოდ", r"მხოლოდ"),
+        ("not allowed", r"\bnot\s+(?:be\s+)?(?:allowed|permitted)\b"),
+        ("prohibited", r"\b(?:prohibited|forbidden)\b"),
+        ("must not", r"\b(?:must|may|shall)\s+not\b|\bcannot\b|\bmustn't\b"),
+        ("never", r"\bnever\b"),
+        ("only", r"\bonly\b"),
+        ("запрещ", r"запрещ"),
+        ("не допускается", r"не\s+допуска|нельзя|не\s+разрешается"),
+        ("только", r"\bтолько\b"),
+    ))
+
+
+def _lost_restrictions(source: str, output: str) -> dict[str, list[str]]:
+    """{restriction word: the source RULES carrying it} for every word the entries say fewer
+    times than the source does. Whole items (kb_structure.blocks), not lines: a PDF line is
+    a fragment, and a repair call needs the complete rule to state it correctly."""
+    lost: dict[str, list[str]] = {}
+    items: list[str] | None = None
+    for label, rx in _RESTRICTIONS:
+        want = len(rx.findall(source))
+        if want and len(rx.findall(output)) < want:
+            if items is None:
+                items = [" ".join(b.text.split()) for b in kb_structure.blocks(source)]
+            lost[label] = list(dict.fromkeys(i for i in items if rx.search(i)))
+    return lost
+
+
 def _normalize(raw: dict) -> list[dict]:
     entries = raw.get("entries")
     if isinstance(entries, dict):
@@ -284,7 +359,7 @@ async def restructure(text: str, *, client_id: str | None) -> list[tuple[str, di
     """
     if len(text) > MAX_INPUT_CHARS:
         raise RestructureError(OVERSIZE_MESSAGE)
-    queue = _segments(text)
+    queue = _sections(text)
     if not queue:
         raise RestructureError("The file contains no text to restructure.")
 
@@ -299,12 +374,18 @@ async def restructure(text: str, *, client_id: str | None) -> list[tuple[str, di
     calls = 0
     async with _gate:
         while queue:
-            seg = queue.pop(0)
+            seg, section = queue.pop(0)
             calls += 1
             if calls > MAX_CALLS:
                 raise RestructureError(OVERSIZE_MESSAGE)
-            user = ("Convert this extracted document text (one part of the document) into "
-                    f"knowledge-base entries:\n\n<document>\n{seg}\n</document>")
+            # A part that starts inside a section is told which one: its first rules would
+            # otherwise be entries with no context ("the receipt is sent by email" — which
+            # receipt, from where?).
+            context = (f"This part continues the section «{section}». Put that section "
+                       "title in the topic of every entry from this part.\n\n"
+                       if section and not seg.lstrip().startswith(section[:40]) else "")
+            user = (f"{context}Convert this extracted document text (one part of the document) "
+                    f"into knowledge-base entries:\n\n<document>\n{seg}\n</document>")
             try:
                 raw = await llm.call_tool(
                     feature="kb_restructure", client_id=client_id, api_key=api_key,
@@ -322,7 +403,7 @@ async def restructure(text: str, *, client_id: str | None) -> list[tuple[str, di
                         "This file is too dense for AI restructuring — a small part of it "
                         "alone overflows the model's output budget. Split the file into "
                         "smaller documents, or import it without restructuring.")
-                queue[:0] = _bisect(seg)
+                queue[:0] = [(half, section) for half in _bisect(seg)]
                 continue
             except llm.LLMError as exc:
                 log.error("kb_restructure call failed (client=%s): %s", client_id, exc)
@@ -343,15 +424,24 @@ async def restructure(text: str, *, client_id: str | None) -> list[tuple[str, di
 
     # Pure-CPU token scan over up to 100k+100k chars: off the event loop, like chunking.
     missing = await asyncio.to_thread(_missing_tokens, text, _joined())
+    lost = await asyncio.to_thread(_lost_restrictions, text, _joined())
     repair_failed: str | None = None
-    if missing:
+    if missing or lost:
         lines = list(dict.fromkeys(missing.values()))[:80]
-        log.warning("kb_restructure coverage gap client=%s tokens=%d — repairing",
-                    client_id, len(missing))
-        repair_user = ("Your earlier conversion of this document MISSED the facts below. "
-                       "Create knowledge-base entries covering EVERY fragment, keeping all "
-                       "names, numbers and values verbatim:\n\n<missed>\n"
-                       + "\n".join(lines) + "\n</missed>")
+        rules = list(dict.fromkeys(r for rs in lost.values() for r in rs))[:20]
+        log.warning("kb_restructure coverage gap client=%s tokens=%d restrictions=%s — "
+                    "repairing", client_id, len(missing), sorted(lost))
+        repair_user = "Your earlier conversion of this document lost information.\n\n"
+        if lines:
+            repair_user += ("It MISSED the facts below. Create knowledge-base entries covering "
+                            "EVERY fragment, keeping all names, numbers and values verbatim:"
+                            "\n\n<missed>\n" + "\n".join(lines) + "\n</missed>\n\n")
+        if rules:
+            repair_user += ("It weakened or dropped the prohibitions and restrictions in the "
+                            "rules below (not allowed / only / never …). Create one entry per "
+                            "rule that states it COMPLETELY, with its prohibition or "
+                            "restriction in the same words as the source:\n\n<rules>\n"
+                            + "\n\n".join(rules) + "\n</rules>")
         async with _gate:
             try:
                 raw = await llm.call_tool(
@@ -364,7 +454,15 @@ async def restructure(text: str, *, client_id: str | None) -> list[tuple[str, di
                 repair_failed = exc.__class__.__name__
                 log.error("kb_restructure repair call failed (client=%s): %s", client_id, exc)
         missing = await asyncio.to_thread(_missing_tokens, text, _joined())
-        if missing:
+        lost = await asyncio.to_thread(_lost_restrictions, text, _joined())
+        if lost and not missing and not repair_failed:
+            rules = list(dict.fromkeys(r for rs in lost.values() for r in rs))
+            shown = "; ".join(f"«{r[:80]}»" for r in rules[:3])
+            raise RestructureError(
+                "AI restructuring dropped a prohibition or restriction from the document "
+                f"(“{', '.join(sorted(lost))}”), e.g.: {shown}. Nothing was imported "
+                "— try again, or import without restructuring.")
+        if missing or lost:
             if repair_failed:
                 # The repair CALL failed — an infrastructure error, not proven data loss;
                 # saying "lost facts" here would blame the document for a network blip.

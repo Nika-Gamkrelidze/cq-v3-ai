@@ -129,14 +129,34 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   (**PDF/DOCX/TXT/MD**), paste text, CSV (Q&A / key-value), plus API-key ingestion. Chunk → embed →
   `ready`. Semantic (pgvector cosine) retrieval with a **keyword (pg_trgm) fallback** for
   low-resource languages.
-  **Without the AI restructure option** (`kb_ingest.chunk_text`): text is cut into ~1,000-char
-  pieces — packed at blank lines, then at line breaks (Word/PDF/Excel text has no blank lines),
-  and only a single over-long line is cut by character. CRLF is normalised first (a Windows
-  .txt/.md used to have no paragraph breaks at all and was sliced mid-word). CSV is one entry
-  per row. **Sample files** for every format (PDF, DOCX, XLSX, CSV Q&A + table, TXT, MD; en + ka,
-  Russian shows the English ones) sit under Import in the workspace; they live in
-  `frontend/public/guides/templates`, are built by `backend/scripts/build_kb_samples.py` (do not
-  hand-edit) and `tests/test_kb_samples.py` runs each through the real extractor and chunker.
+  **Every file upload is read, cleaned and scanned first** (`services/kb_scan.py`,
+  `kb_structure.py`, 2026-12-01). Cleaning always runs: running page headers/footers and
+  page-number lines are removed and a sentence cut at a page end is joined. The **pre-import
+  scan** (deterministic, no tokens) reports `stop` findings — pages with no text layer, broken
+  encoding, an old Georgian font (AcadNusx), version-history/approval pages (fixable: `fix=1`
+  drops them), "confidential" markings, personal IDs / card numbers / IBANs (masked in the
+  report), an exact duplicate — and `note`s. The workspace sends `check=1`: a stop is a **409**
+  `{code: "kb_scan_stop", scan}` with nothing stored, and the dialog (`app/workspace/kb/
+  ScanDialog.tsx`) offers Cancel / Import anyway / Remove and import. Without `check` (the
+  partner API default) the import proceeds and the overridden findings are recorded in
+  `kb_documents.metadata.import_scan.forced` and the import's activity row.
+  **Without the AI restructure option** (`kb_structure.chunk_structured`): the text is read as
+  items — numbered rules (1. / 3.1 / 5.1.2), notes (N1 -, შენიშვნა:), markdown headings,
+  paragraphs — and whole items are packed into ~1,000-char pieces, a new piece at every section
+  title. A piece that starts inside a section begins with a `§ <section title>` context line; an
+  item longer than a piece is cut between sentences and every continuation carries
+  `§ <section> › <the item's opening words>`. Why: a real procedure PDF had "N2 – it is NOT
+  allowed …" in one piece and "… be handed to another customer" in the next, which alone reads
+  as the opposite rule. (`kb_ingest.chunk_text`, the old line packer, still exists and is not
+  used by ingestion.) CSV is one entry per row. **AI restructure** feeds the model whole items
+  per call with the section it continues, and besides the number/name coverage gate it
+  **counts prohibition and restriction words** (დაუშვებელ, აკრძალ, მხოლოდ, not allowed, only,
+  запрещ, только …): entries that say one fewer times than the source get a repair call with the
+  whole rules, and a shortfall after it fails the import. **Sample files** for every format
+  (PDF, DOCX, XLSX, CSV Q&A + table, TXT, MD; en + ka, Russian shows the English ones) sit under
+  Import in the workspace; they live in `frontend/public/guides/templates`, are built by
+  `backend/scripts/build_kb_samples.py` (do not hand-edit) and `tests/test_kb_samples.py` runs
+  each through the real extractor, the scan (no stop finding allowed) and both chunkers.
 - **KB admin console** (the KB tab of `/workspace` under operator scope, `routers/kb_admin.py`): superadmin operator
   command center across tenants — tenant selector, stats + params (embedding dim match), documents
   list/filter/search, edit doc (re-chunk/re-embed), chunk-level edit/delete, retrieval **playground**,
@@ -908,6 +928,18 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   provider `briano`. If *Test connection* fails only at the WebSocket step on the first real
   try, Briano may refuse a socket for a conversation with no message yet — read its reason in
   the result before changing code.
+- **2026-12-01 — the KB import scans before it imports.** The owner uploaded TBC Pay's receipt
+  procedure (a confidential two-column Georgian PDF) and asked whether the import handles it: the
+  text came out perfectly, but the plain chunker cut rules at page ends (rule N2's "not allowed"
+  in one piece, its object in the next), and version-history / approval pages became pieces of
+  names and dates. Built as §3 describes: cleaning + section-aware chunking, the pre-import scan
+  with its dialog, and the restriction check in AI restructure. (The day before, 2026-11-30: the
+  copilot's `maxItems: 4` (§4) — operator drafts had failed on every call since July.) **Not
+  done:** the dialog was type-checked, built and its route tested, not clicked in a browser; no
+  OCR (a scanned page is reported, not read); version-history detection is PDF-only, and Word's
+  automatic numbering is not in the extracted text, so a DOCX is chunked by paragraphs; the
+  restriction check counts words, so a rewrite that says "must not" as "is forbidden" in another
+  wording can fail an AI import that was correct (the uploader can import without AI).
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.

@@ -58,7 +58,7 @@ import pytest
 from conftest import sql  # loop-independent standalone SQL; see its module docstring
 
 from app.config import settings  # noqa: E402 — conftest performed the sys.path bootstrap
-from app.services import embeddings, kb_ingest, retrieval
+from app.services import embeddings, kb_ingest, kb_structure, retrieval
 from app.services.embeddings.base import EmbeddingError
 
 KB_CONSOLE = Path(__file__).resolve().parent.parent / "app" / "services" / "kb_console.py"
@@ -217,7 +217,7 @@ def add_document(client_id: str, text: str, *, title: str | None = None,
                  status: str = "ready", tags: list[str] | None = None) -> str:
     """A document written the way ingestion leaves it: chunked by the real chunker, embedded
     with the same vectors the fake encoder produces, checksummed the way kb_ingest does."""
-    chunks = kb_ingest.chunk_text(text)
+    chunks = kb_structure.chunk_structured(text)
 
     async def _run(conn):
         doc = await conn.fetchval(
@@ -606,7 +606,7 @@ def test_editing_document_text_rechunks_it_rather_than_only_replacing_vectors(ap
     `kb_ingest.ingest_document`.
     """
     a, _ = two_tenants
-    expected = kb_ingest.chunk_text(EDITED_TEXT)
+    expected = kb_structure.chunk_structured(EDITED_TEXT)     # what ingest_document runs
     assert len(expected) > 1, "fixture problem: EDITED_TEXT must be long enough to re-chunk"
 
     before = chunks_of(a["doc"])

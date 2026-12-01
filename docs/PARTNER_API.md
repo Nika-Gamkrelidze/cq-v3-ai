@@ -40,7 +40,7 @@ curl -s -X POST $BASE/v1/analyze -H "X-API-Key: $KEY" -F "file=@call.mp3"
 ### Knowledge base (RAG source for correctness checks)
 | | |
 |---|---|
-| `POST /v1/kb/documents/upload` | upload a file (PDF / DOCX / TXT / MD), multipart `file=` |
+| `POST /v1/kb/documents/upload` | upload a file (PDF / DOCX / TXT / MD), multipart `file=`; optional `check=1` (stop with **409** + a scan report when the pre-import scan finds a problem — nothing is stored) and `fix=1` (drop version-history/approval pages). The 200 response carries the same report as `scan` |
 | `POST /v1/kb/documents/text` | `{title, doc_type, text, tags[]}` |
 | `POST /v1/kb/documents/csv` | upload a Q&A / key-value CSV |
 | `GET /v1/kb/documents` · `GET /v1/kb/documents/{id}` · `/{id}/chunks` | list / read |

@@ -46,6 +46,31 @@ def test_every_format_has_a_sample_that_imports_whole(lang, fmt):
 
 
 @pytest.mark.parametrize("lang", ["en", "ka"])
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_every_sample_survives_the_scan_and_the_section_aware_import(lang, fmt):
+    """What production runs since 2026-12-01: kb_scan reads and cleans, kb_structure chunks.
+    A sample the customer copies must raise no STOP finding and lose no topic."""
+    from app.services import kb_scan, kb_structure
+
+    path = DIR / f"kb-template-{lang}.{fmt}"
+    doc = kb_scan.read_document(path.name, "", path.read_bytes())
+    control = kb_scan.control_pages(doc.pages) if doc.kind == "pdf" else []
+    cleaned = kb_structure.clean_pages(doc.pages)
+    issues = kb_scan.scan(doc, cleaned, control=control, fixed=False, restructure=False,
+                          duplicate=None)
+    assert [i.code for i in issues if i.severity == kb_scan.STOP] == []
+    pieces = kb_structure.chunk_structured(cleaned.text)
+    assert pieces and all(len(p) <= kb_ingest.CHUNK_SIZE for p in pieces)
+    flat = " ".join(" ".join(pieces).lower().split())
+    assert FIRST[lang].lower() in flat and LAST[lang].lower() in flat
+    source = {" ".join(ln.split()) for ln in cleaned.text.split("\n") if ln.strip()}
+    for piece in pieces:
+        for ln in piece.split("\n"):
+            if ln.strip() and not ln.startswith(kb_structure.CONTEXT_MARK):
+                assert " ".join(ln.split()) in source, ln[:60]
+
+
+@pytest.mark.parametrize("lang", ["en", "ka"])
 def test_csv_samples_are_one_entry_per_row(lang):
     qa = _pieces(DIR / f"kb-template-{lang}.csv")[1]
     assert len(qa) == 8 and all(": " in p for p in qa)
