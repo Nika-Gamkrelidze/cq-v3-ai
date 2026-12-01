@@ -25,12 +25,13 @@ operator's browser ──► your server ──► https://ai.communiq.ge/api/v1
 Credential: the workspace's **Ask the KB key** — a chat connection whose only permission is
 `kb:ask` and whose only workspace is this one. The CQ superadmin generates it on the workspace's
 page (**AI Services → Knowledge Base → Ask the KB → Generate key**). The key is shown once,
-together with the base URL and the workspace ID; CQ keeps only its hash.
+together with the base URL; CQ keeps only its hash. **Two values are all your server needs: the
+base URL and the key.** The key names its workspace by itself.
 
 * **Regenerate key** makes a new key; the old one keeps working for **24 hours**, so the
   contact-centre server's settings can be updated without downtime.
 * **Stop the old key now** revokes every key but the newest (for a leaked key).
-* Where the contact-centre system keeps the three values (for a Yii2 project: which params
+* Where the contact-centre system keeps the two values (for a Yii2 project: which params
   file) is decided on its side; never in committed code, never in a browser.
 
 Every request carries:
@@ -38,8 +39,13 @@ Every request carries:
 | Header | Value |
 |---|---|
 | `X-CQ-Key` | `cqi_<key_id>.<secret>` |
-| `X-CQ-Tenant` | the workspace's CQ id (lower-case uuid) |
 | `Content-Type` | `application/json` |
+| `X-CQ-Tenant` | *optional.* The workspace's CQ id (lower-case uuid). Leave it out. If you send it, it must be the key's own workspace, or the request is refused (401). |
+
+Why the header exists at all: the same kind of key also serves the CQ Chat bot, where ONE key works
+for many workspaces and every request must say which. An Ask the KB key has exactly one workspace,
+so CQ reads it from the key (since 2026-12-02). If the CQ superadmin ever grants the key a second
+workspace, requests without `X-CQ-Tenant` start failing with 401 — then send it.
 
 Removing `kb:ask` from the connection switches Ask the KB off (401). The public bot's emergency
 stop does not affect it.

@@ -211,3 +211,68 @@ def test_every_check_step_is_present_and_reported_once():
         report = cc._report(KEY_ID, "demo", None, facts(**over))
         assert [c["step"] for c in report["checks"]] == steps
         assert all(c["ok"] in (True, False, None) and c["detail"] for c in report["checks"])
+
+
+# --------------------------------------------------------------------------- #
+# 4. No X-CQ-Tenant: only a one-workspace Ask the KB key may leave it out (2026-12-02)
+# --------------------------------------------------------------------------- #
+class _Conn:
+    """Answers the diagnosis queries by statement, from the same `facts()` rows."""
+    def __init__(self, f: dict):
+        self.f = f
+
+    async def fetchrow(self, query, *args):
+        if query is cc._DIAG_SECRET_SQL:
+            return self.f["secret"]
+        if query is cc._DIAG_TENANT_SQL:
+            return self.f["tenant"] if args[0] in (CLIENT_ID, "demo") else None
+        if query is cc._DIAG_GRANT_SQL:
+            return self.f["grant"]
+        raise AssertionError(f"unexpected query: {query[:60]}")
+
+    async def fetch(self, query, *args):
+        assert query is cc._DIAG_GRANTS_SQL
+        return self.f["granted_tenants"]
+
+
+def _ask_key(**over) -> dict:
+    f = facts(**over)
+    if f["secret"]:
+        f["secret"] = {**f["secret"], "integration_scopes": list(cc.KB_ASK_SCOPES)}
+    return f
+
+
+async def _without_selector(f: dict) -> str:
+    return await cc._diagnose_without_selector(_Conn(f), KEY_ID)
+
+
+async def test_a_chat_bot_key_without_a_selector_still_needs_the_header():
+    # A chat key with ONE grant is still a chat key: one key serves many workspaces there, and a
+    # missing selector must never quietly pick one.
+    assert await _without_selector(facts()) == "missing_tenant_selector"
+
+
+async def test_an_ask_key_granted_to_a_second_workspace_needs_the_header():
+    two = [{"client_id": CLIENT_ID, "slug": "demo", "name": "Demo", "is_active": True},
+           {"client_id": INTEGRATION_ID, "slug": "other", "name": "Other", "is_active": True}]
+    assert await _without_selector(_ask_key(granted_tenants=two)) == "missing_tenant_selector"
+
+
+async def test_an_ask_key_without_a_selector_is_diagnosed_as_its_one_workspace():
+    assert await _without_selector(_ask_key()) == "secret_mismatch"
+    revoked = _ask_key()
+    revoked["secret"] = {**revoked["secret"], "is_revoked": True}
+    assert await _without_selector(revoked) == "secret_revoked"
+    assert await _without_selector(_ask_key(secret=None)) == "unknown_key_id"
+
+
+def test_the_sole_grant_query_is_limited_to_ask_keys_with_one_live_grant():
+    q = " ".join(cc._RESOLVE_SOLE_SQL.split())
+    assert "i.scopes = $2::text[]" in q
+    assert "o.is_active AND o.client_id <> g.client_id" in q
+    # The same liveness joins as the selector query — nothing is relaxed but the selector.
+    for clause in ("JOIN integrations i ON i.id = s.integration_id AND i.is_active",
+                   "JOIN clients c ON c.id = g.client_id AND c.is_active",
+                   "s.revoked_at IS NULL",
+                   "(s.expires_at IS NULL OR s.expires_at > now())"):
+        assert clause in q and clause in " ".join(cc._RESOLVE_SQL.split())

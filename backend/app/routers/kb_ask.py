@@ -1,6 +1,8 @@
 """Ask the KB — the HTTP side (services/kb_ask.py has the rules; docs/ASK_THE_KB.md the contract).
 
-  POST /v1/ask                    a chat connection with `kb:ask` (X-CQ-Key + X-CQ-Tenant), from
+  POST /v1/ask                    a chat connection with `kb:ask` (X-CQ-Key; X-CQ-Tenant optional
+                                  for a kb:ask-only key with one workspace — chat_credentials
+                                  `_RESOLVE_SOLE_SQL`), from
                                   the workspace's contact-centre SERVER. `stream` (default true)
                                   answers as Server-Sent Events: sources -> reply* -> done;
                                   false returns the `done` payload plus `sources` as JSON.

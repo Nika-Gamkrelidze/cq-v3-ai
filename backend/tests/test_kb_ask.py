@@ -260,9 +260,9 @@ def test_the_access_key_generates_regenerates_and_stops_old_keys(api, seed, monk
     if api.get("/kb/ask/access", headers=op).status_code == 401:
         pytest.skip("ADMIN_TOKEN not configured in this environment")
 
-    def ask(key):
-        return api.post("/v1/ask", headers={"X-CQ-Key": key, "X-CQ-Tenant": a["client_id"]},
-                        json={"question": "x", "stream": False}).status_code
+    def ask(key, tenant=True):
+        h = {"X-CQ-Key": key, **({"X-CQ-Tenant": a["client_id"]} if tenant else {})}
+        return api.post("/v1/ask", headers=h, json={"question": "x", "stream": False}).status_code
 
     integration = None
     try:
@@ -274,6 +274,12 @@ def test_the_access_key_generates_regenerates_and_stops_old_keys(api, seed, monk
         integration = first["integration_id"]
         assert first["api_key"].startswith("cqi_") and first["regenerated"] is False
         assert ask(first["api_key"]) == 200
+        # The key alone is enough (2026-12-02): it has one workspace, so it names it.
+        assert ask(first["api_key"], tenant=False) == 200
+        # ...and it still cannot be pointed at another workspace.
+        assert api.post("/v1/ask", headers={"X-CQ-Key": first["api_key"],
+                                            "X-CQ-Tenant": seed["b"]["client_id"]},
+                        json={"question": "x", "stream": False}).status_code == 401
 
         listed = api.get("/kb/ask/access", headers=op).json()
         assert listed["exists"] and [k["live"] for k in listed["keys"]] == [True]
@@ -289,10 +295,30 @@ def test_the_access_key_generates_regenerates_and_stops_old_keys(api, seed, monk
         stopped = api.post("/kb/ask/access/stop-old", headers=op).json()
         assert stopped["revoked"] == 1
         assert ask(first["api_key"]) == 401 and ask(second["api_key"]) == 200
+        assert ask(first["api_key"], tenant=False) == 401
+        assert ask(second["api_key"], tenant=False) == 200
+
+        # Granted to a second workspace, it is no longer "that workspace's key": without the
+        # header nothing says which one, so it is refused; with it, it still works.
+        sql(lambda c: c.execute(
+            "INSERT INTO integration_grants (integration_id, client_id, scopes, created_by) "
+            "VALUES ($1,$2,$3,'test')",
+            uuid.UUID(integration), uuid.UUID(seed["b"]["client_id"]), ["kb:ask"]))
+        assert ask(second["api_key"], tenant=False) == 401
+        assert ask(second["api_key"]) == 200
     finally:
         if integration:
             sql(lambda c: c.execute("DELETE FROM integrations WHERE id = $1",
                                     uuid.UUID(integration)))
+
+
+def test_a_chat_bot_key_still_needs_the_workspace_header(api, seed):
+    # The seed connection holds every scope (kb:ask too) and ONE grant. It is a chat-bot key:
+    # one such key serves many workspaces, so a missing X-CQ-Tenant must never pick one.
+    key = {"X-CQ-Key": seed["integration"]["api_key"]}
+    assert api.post("/v1/ask", headers=key, json={"question": "x", "stream": False}
+                    ).status_code == 401
+    assert api.get("/auth/me", headers=key).status_code == 401
 
 
 def test_only_the_superadmin_manages_the_access_key(api, seed):

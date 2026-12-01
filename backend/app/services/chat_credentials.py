@@ -23,6 +23,14 @@ is no "home" tenant to fall back to. A stripped `X-CQ-Tenant` header cannot reso
 it 401s. Onboarding a tenant is one INSERT into `integration_grants`; revoking is one UPDATE, or
 deactivating the tenant (the query JOINs `clients ON c.is_active`).
 
+One exception, decided 2026-12-02: an **Ask the KB key** — a connection whose ONLY scope is
+`kb:ask` and which has exactly ONE active grant — may leave `X-CQ-Tenant` out, and resolves to its
+one workspace (`_RESOLVE_SOLE_SQL`). That widens nothing: such a key can only ever act for that
+workspace anyway, and the owner asked why a contact-centre server should keep two values when one
+names the workspace by itself. The client_id still comes from the grant row the database returned.
+A chat-bot key (any `chat:*` scope) or a key granted to a second workspace still needs the header
+— with it missing, the sole-grant query matches nothing and it 401s exactly as before.
+
 Key format: `cqi_<key_id>.<secret>`. `key_id` is a public lookup handle (indexed, unique);
 `secret` is 256 bits of CSPRNG and is stored only as `sha256(secret)`. There is no PBKDF2 here
 on purpose — that exists to make *low-entropy human passwords* expensive to brute-force, and a
@@ -65,7 +73,7 @@ FORBIDDEN_SCOPE_PREFIXES = ("kb:write", "kb:delete", "scoring:write", "admin:")
 # is the one reported.
 REASONS = (
     "bad_key_shape",            # not cqi_<key_id>.<secret>
-    "missing_tenant_selector",  # no X-CQ-Tenant — there is no default tenant, by design
+    "missing_tenant_selector",  # no X-CQ-Tenant, and the key is not a one-workspace Ask the KB key
     "unknown_key_id",           # no integration_secrets row with that key_id
     "secret_revoked",
     "secret_expired",
@@ -144,13 +152,44 @@ _RESOLVE_SQL = """
      LIMIT 1
 """
 
+# No selector: the same joins and liveness, but the workspace is the key's ONLY active grant, and
+# only for an Ask the KB key (scopes exactly $2 = KB_ASK_SCOPES — the same test the workspace
+# page's `_KB_ASK_CONNECTION_SQL` uses to call a connection "the workspace's key"). A second
+# active grant, for any workspace, makes it match nothing.
+_RESOLVE_SOLE_SQL = """
+    SELECT s.id            AS secret_id,
+           s.secret_hash   AS secret_hash,
+           s.last_used_at  AS last_used_at,
+           i.id            AS integration_id,
+           i.name          AS integration_name,
+           g.client_id     AS client_id,
+           CASE WHEN coalesce(cardinality(g.scopes), 0) = 0
+                THEN i.scopes
+                ELSE ARRAY(SELECT unnest(i.scopes) INTERSECT SELECT unnest(g.scopes))
+           END             AS scopes
+      FROM integration_secrets s
+      JOIN integrations i        ON i.id = s.integration_id AND i.is_active
+      JOIN integration_grants g  ON g.integration_id = i.id AND g.is_active
+      JOIN clients c             ON c.id = g.client_id AND c.is_active
+     WHERE s.key_id = $1
+       AND s.revoked_at IS NULL
+       AND (s.expires_at IS NULL OR s.expires_at > now())
+       AND i.scopes = $2::text[]
+       AND NOT EXISTS (SELECT 1 FROM integration_grants o
+                        WHERE o.integration_id = i.id AND o.is_active
+                          AND o.client_id <> g.client_id)
+     LIMIT 1
+"""
+
 
 async def resolve(raw_key: str, tenant_sel: str):
     """Verify `raw_key` and return an integration Principal for `tenant_sel`, or None.
 
+    `tenant_sel` may be empty only for an Ask the KB key with one workspace (module docstring).
+
     None means 401 for every failure mode — bad shape, unknown key_id, wrong secret, revoked,
-    expired, ungranted tenant, deactivated integration, deactivated tenant. The caller must not
-    be able to tell those apart.
+    expired, ungranted tenant, deactivated integration, deactivated tenant, missing selector.
+    The caller must not be able to tell those apart.
     """
     # Imported here, not at module scope: auth.py imports this module for step 2.5, so a
     # top-level import would be circular.
@@ -158,17 +197,18 @@ async def resolve(raw_key: str, tenant_sel: str):
 
     parts = _split(raw_key)
     tenant_sel = (tenant_sel or "").strip()
-    if parts is None or not tenant_sel:
-        # Mandatory selector. There is no default tenant, by design — see the module docstring.
+    if parts is None:
         # No key_id to log: a malformed key must not be echoed even in part, since the half we
         # would be guessing at may be the secret.
-        _log_refusal("-", "bad_key_shape" if parts is None else "missing_tenant_selector",
-                     tenant_sel)
+        _log_refusal("-", "bad_key_shape", tenant_sel)
         return None
     key_id, secret = parts
 
     async with pool().acquire() as conn:
-        row = await conn.fetchrow(_RESOLVE_SQL, key_id, tenant_sel)
+        if tenant_sel:
+            row = await conn.fetchrow(_RESOLVE_SQL, key_id, tenant_sel)
+        else:
+            row = await conn.fetchrow(_RESOLVE_SOLE_SQL, key_id, KB_ASK_SCOPES)
         # Compare unconditionally, including on a miss, so a wrong key_id and a wrong secret
         # take the same time and the endpoint is not a credential-enumeration oracle.
         stored = row["secret_hash"] if row else _DUMMY_HASH
@@ -178,7 +218,9 @@ async def resolve(raw_key: str, tenant_sel: str):
             # here, never on the success path, and only AFTER the constant-time compare has
             # already happened. Nothing about what the caller sees changes — same None, same
             # 401, same body — this only writes the operator a sentence they can act on.
-            _log_refusal(key_id, await _diagnose(conn, key_id, tenant_sel), tenant_sel)
+            reason = (await _diagnose(conn, key_id, tenant_sel) if tenant_sel
+                      else await _diagnose_without_selector(conn, key_id))
+            _log_refusal(key_id, reason, tenant_sel)
             return None
         await _touch(conn, row["secret_id"], row["last_used_at"])
 
@@ -188,7 +230,9 @@ async def resolve(raw_key: str, tenant_sel: str):
         kind="integration",
         client_id=str(row["client_id"]),
         integration_id=str(row["integration_id"]),
-        tenant_sel=tenant_sel,
+        # No selector sent: the workspace the grant row named stands in for it, so
+        # `assert_expected_tenant` still has the caller's vocabulary to compare against.
+        tenant_sel=tenant_sel or str(row["client_id"]),
         scopes=list(row["scopes"] or []),
         role="integration",
         via="integration",
@@ -406,6 +450,23 @@ async def _diagnose(conn, key_id: str, tenant_sel: str) -> str:
     # Reaching resolve()'s failure branch with everything structural intact means the compare
     # is what failed, so the verdict is computed with secret_ok=False rather than "unknown".
     return _report(key_id, tenant_sel, False, facts)["verdict"]
+
+
+async def _diagnose_without_selector(conn, key_id: str) -> str:
+    """Why a request with no X-CQ-Tenant failed. An Ask the KB key with one active grant is
+    diagnosed as if it had named that workspace; any other known key needed the header."""
+    try:
+        sec = await conn.fetchrow(_DIAG_SECRET_SQL, key_id)
+        granted = (await conn.fetch(_DIAG_GRANTS_SQL, sec["integration_id"])
+                   if sec and sec["integration_id"] else [])
+    except Exception as exc:  # noqa: BLE001 — a diagnosis must never become the failure
+        log.warning("integration diagnosis failed: %s", exc)
+        return _REASON_UNKNOWN
+    if not sec:
+        return "unknown_key_id"
+    if list(sec["integration_scopes"] or []) != KB_ASK_SCOPES or len(granted) != 1:
+        return "missing_tenant_selector"
+    return await _diagnose(conn, key_id, str(granted[0]["client_id"]))
 
 
 def split_diagnosed_key(raw: str) -> tuple[str, str | None]:

@@ -326,6 +326,10 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   key" is the newest active integration whose scopes are exactly `{kb:ask}` with an active
   grant for this workspace and none for another; Regenerate = `rotate` with a ONE-day
   overlap. The Unanswered list is owner + superadmin (`may_configure_workspace`).
+  **Such a key may leave `X-CQ-Tenant` out** (2026-12-02, the owner asked why a server should
+  keep two values): `chat_credentials.resolve` then uses `_RESOLVE_SOLE_SQL` — the same joins,
+  scopes exactly `{kb:ask}`, exactly one active grant — and the client id still comes from the
+  grant row. A chat-bot key, or an Ask key granted a second workspace, still 401s without it.
 - **KB curation loop** (`routers/curation.py`, `services/curation/{miner,cluster,propose,apply,
   runner}.py`, `db/curation.sql`, run by `cq-worker`): nightly, per tenant (staggered 02:00–05:00
   UTC), chat turns + call transcripts are mined → clustered → turned into KB **add / update /

@@ -172,7 +172,8 @@ function Reveal({ made, close }: { made: Made; close: (v?: unknown) => void }): 
       <p className="msg err" style={{ marginTop: 10 }}>{t('kb.access.reveal.once')}</p>
       {made.regenerated ? <p className="hint">{t('kb.access.reveal.overlap')}</p> : null}
       {row(t('kb.access.reveal.base'), made.base_url)}
-      {row(t('kb.access.reveal.tenant'), made.tenant_id)}
+      {/* No workspace ID row: an Ask the KB key names its one workspace by itself, so the
+          contact-centre server keeps two values, not three (2026-12-02). */}
       <p className="hint" style={{ marginTop: 12 }}>{t('kb.access.reveal.where')}</p>
       <div className="actions">
         <button type="button" className="primary" data-autofocus onClick={() => close(true)}>{t('kb.access.reveal.done')}</button>
