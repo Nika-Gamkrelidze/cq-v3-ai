@@ -676,3 +676,85 @@ async def integration_for_key_id(key_id: str) -> str | None:
         v = await conn.fetchval(
             "SELECT integration_id FROM integration_secrets WHERE key_id = $1", key_id)
     return str(v) if v else None
+
+
+# ---------------------------------------------------------------------------------------------
+# Ask the KB access key — one per workspace, managed from that workspace's page by the
+# superadmin acting as it (routers/kb_ask.py, decided 2026-12-01). It is an ordinary integration
+# credential whose ONLY scope is kb:ask and whose ONLY active grant is the workspace, so it can do
+# nothing but ask that workspace's knowledge base; the console's Chat connections lists it too.
+# Regenerate = `rotate` with a ONE-day overlap (the contact-centre system has a day to put the
+# new key in its settings); "stop the old key now" revokes every live secret but the newest.
+# ---------------------------------------------------------------------------------------------
+KB_ASK_SCOPES = ["kb:ask"]
+KB_ASK_OVERLAP_DAYS = 1
+
+_KB_ASK_CONNECTION_SQL = """
+    SELECT i.id, i.name, i.created_at
+      FROM integrations i
+      JOIN integration_grants g ON g.integration_id = i.id
+     WHERE g.client_id = $1 AND g.is_active AND i.is_active
+       AND i.scopes = ARRAY['kb:ask']::text[]
+       AND NOT EXISTS (SELECT 1 FROM integration_grants o
+                        WHERE o.integration_id = i.id AND o.client_id <> $1 AND o.is_active)
+     ORDER BY i.created_at DESC
+     LIMIT 1
+"""
+
+
+async def kb_ask_access(client_id: str) -> dict:
+    """The workspace's Ask the KB connection and its keys (newest first). Never a secret: a key
+    is named by its public `key_id`, which the caller already sends in front of the secret."""
+    async with pool().acquire() as conn:
+        row = await conn.fetchrow(_KB_ASK_CONNECTION_SQL, client_id)
+        if not row:
+            return {"exists": False, "keys": []}
+        keys = await conn.fetch(
+            """SELECT key_id, created_at, expires_at, revoked_at, last_used_at,
+                      (revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())) AS live
+                 FROM integration_secrets
+                WHERE integration_id = $1
+                ORDER BY created_at DESC
+                LIMIT 10""", row["id"])
+
+    def _iso(v):
+        return v.isoformat() if v else None
+    return {"exists": True, "integration_id": str(row["id"]), "name": row["name"],
+            "created_at": _iso(row["created_at"]),
+            "keys": [{"key_id": k["key_id"], "created_at": _iso(k["created_at"]),
+                      "expires_at": _iso(k["expires_at"]), "revoked_at": _iso(k["revoked_at"]),
+                      "last_used_at": _iso(k["last_used_at"]), "live": bool(k["live"])}
+                     for k in keys]}
+
+
+async def kb_ask_generate(client_id: str, workspace_name: str) -> dict:
+    """First key (a new connection) or a new key for the existing one. -> the plaintext ONCE."""
+    current = await kb_ask_access(client_id)
+    if current["exists"]:
+        plaintext = await rotate(current["integration_id"], KB_ASK_OVERLAP_DAYS)
+        return {"api_key": plaintext, "integration_id": current["integration_id"],
+                "regenerated": True, "overlap_days": KB_ASK_OVERLAP_DAYS}
+    key_id, plaintext = await issue(f"{(workspace_name or 'Workspace').strip()} — Ask the KB",
+                                    KB_ASK_SCOPES, [str(client_id)])
+    return {"api_key": plaintext, "integration_id": await integration_for_key_id(key_id),
+            "regenerated": False, "overlap_days": 0}
+
+
+async def kb_ask_stop_old(client_id: str) -> int:
+    """Revoke every live key of the workspace's Ask the KB connection except the newest one."""
+    current = await kb_ask_access(client_id)
+    if not current["exists"]:
+        return 0
+    async with pool().acquire() as conn:
+        status = await conn.execute(
+            """UPDATE integration_secrets SET revoked_at = now()
+                WHERE integration_id = $1 AND revoked_at IS NULL
+                  AND id <> (SELECT id FROM integration_secrets
+                              WHERE integration_id = $1 AND revoked_at IS NULL
+                                AND (expires_at IS NULL OR expires_at > now())
+                              ORDER BY created_at DESC LIMIT 1)""",
+            current["integration_id"])
+    try:
+        return int(status.split()[-1])
+    except (ValueError, IndexError):
+        return 0

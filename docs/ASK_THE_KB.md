@@ -22,8 +22,18 @@ operator's browser ──► your server ──► https://ai.communiq.ge/api/v1
                    ◄── (relay the stream) ◄──
 ```
 
-Credential: the workspace's **chat connection** key with the `kb:ask` permission, issued by the
-CQ superadmin (console → Bot control → Chat connections). Every request carries:
+Credential: the workspace's **Ask the KB key** — a chat connection whose only permission is
+`kb:ask` and whose only workspace is this one. The CQ superadmin generates it on the workspace's
+page (**AI Services → Knowledge Base → Ask the KB → Generate key**). The key is shown once,
+together with the base URL and the workspace ID; CQ keeps only its hash.
+
+* **Regenerate key** makes a new key; the old one keeps working for **24 hours**, so the
+  contact-centre server's settings can be updated without downtime.
+* **Stop the old key now** revokes every key but the newest (for a leaked key).
+* Where the contact-centre system keeps the three values (for a Yii2 project: which params
+  file) is decided on its side; never in committed code, never in a browser.
+
+Every request carries:
 
 | Header | Value |
 |---|---|

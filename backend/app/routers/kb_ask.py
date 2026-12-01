@@ -7,20 +7,28 @@
   POST /v1/ask/{id}/feedback      👍/👎 and "copied", same credential, same workspace only.
   GET  /kb/ask/unanswered         the workspace's Unanswered questions (owner, members, the
                                   superadmin acting as the workspace) — never the chat connection.
+  GET  /kb/ask/access             the workspace's Ask the KB key: status and key ids, never a
+  POST /kb/ask/access             secret; generate / regenerate (old key lives one more day);
+  POST /kb/ask/access/stop-old    revoke the old keys now. SUPERADMIN acting as the workspace only.
 
 The credential decides everything: there is no client id anywhere in a request body or path.
 `kb:ask` is issued per workspace by the superadmin (console → Bot control → Chat connections);
 removing it switches Ask the KB off for that workspace. The bot's emergency stop does NOT
 touch it (decided 2026-12-01: operators keep their help when the public bot is stopped).
 """
-from fastapi import APIRouter, Depends, HTTPException, Query
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from ..services import kb_ask, limits
-from ..services.auth import Principal
+from ..db import pool
+from ..services import chat_credentials, kb_ask, limits
+from ..services.auth import Principal, resolve_principal
 from .chat import require_chat
 from .kb import require_tenant
+
+log = logging.getLogger("cq")
 
 router = APIRouter(tags=["kb-ask"])
 
@@ -117,5 +125,58 @@ async def feedback(question_id: str, body: FeedbackIn,
 
 @router.get("/kb/ask/unanswered")
 async def unanswered(days: int = Query(kb_ask.RETENTION_DAYS, ge=1, le=kb_ask.RETENTION_DAYS),
-                     client_id: str = Depends(require_tenant)):
+                     client_id: str = Depends(require_tenant),
+                     p: Principal = Depends(resolve_principal)):
+    # The owner and the superadmin (decided 2026-12-01), not every member: the list is the
+    # workspace's own operators' questions.
+    if not p.may_configure_workspace:
+        raise HTTPException(status_code=403,
+                            detail="Only the workspace owner can see unanswered questions.")
     return await kb_ask.unanswered(client_id, days)
+
+
+# ---- The workspace's Ask the KB key (KB tab → Ask the KB; superadmin acting as the workspace) ---
+# Decided 2026-12-01: ONLY the superadmin, never the workspace's own owner or members — the same
+# rule as the console's Chat connections, of which this key is one row (chat_credentials).
+def require_operator(p: Principal = Depends(resolve_principal)) -> Principal:
+    if not p.is_operator:
+        raise HTTPException(status_code=403,
+                            detail="Only the CommuniQ superadmin can manage this key.")
+    return p
+
+
+def _base_url(request: Request) -> str:
+    """What the contact-centre server puts in front of /v1/ask: this deployment's public /api."""
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0]
+    host = request.headers.get("host") or request.url.netloc
+    return f"{proto.strip()}://{host}/api"
+
+
+async def _workspace_name(client_id: str) -> str:
+    async with pool().acquire() as conn:
+        return await conn.fetchval("SELECT name FROM clients WHERE id = $1", client_id) or ""
+
+
+@router.get("/kb/ask/access")
+async def get_access(request: Request, p: Principal = Depends(require_operator)):
+    out = await chat_credentials.kb_ask_access(str(p.client_id))
+    return {**out, "tenant_id": str(p.client_id), "base_url": _base_url(request)}
+
+
+@router.post("/kb/ask/access")
+async def generate_access(request: Request, p: Principal = Depends(require_operator)):
+    """Generate the first key, or regenerate (the old key keeps working for one day). The
+    plaintext is in THIS response only; CQ stores its hash."""
+    cid = str(p.client_id)
+    made = await chat_credentials.kb_ask_generate(cid, await _workspace_name(cid))
+    log.info("kb_ask access key %s for client=%s (integration %s)",
+             "regenerated" if made["regenerated"] else "generated", cid, made["integration_id"])
+    return {**made, "tenant_id": cid, "base_url": _base_url(request),
+            "warning": "Store this key now — it is shown once and cannot be recovered."}
+
+
+@router.post("/kb/ask/access/stop-old")
+async def stop_old_access(p: Principal = Depends(require_operator)):
+    revoked = await chat_credentials.kb_ask_stop_old(str(p.client_id))
+    log.info("kb_ask access: %s old key(s) revoked for client=%s", revoked, p.client_id)
+    return {"revoked": revoked}

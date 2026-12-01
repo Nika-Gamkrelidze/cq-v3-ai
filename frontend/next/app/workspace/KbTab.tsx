@@ -21,9 +21,10 @@ import { Maint } from './kb/Maint';
 import { Overview } from './kb/Overview';
 import { Retrieval } from './kb/Retrieval';
 import { Unanswered } from './kb/Unanswered';
+import { AskAccess } from './kb/AskAccess';
 
 type Section = 'overview' | 'documents' | 'import' | 'chunks' | 'retrieval' | 'duplicates' | 'activity'
-  | 'unanswered' | 'maint';
+  | 'ask' | 'maint';
 
 const SECTIONS: { key: Section; label: string }[] = [
   { key: 'overview', label: 'kba.tab.overview' },
@@ -33,7 +34,9 @@ const SECTIONS: { key: Section; label: string }[] = [
   { key: 'retrieval', label: 'pg.tab.retrieval' },
   { key: 'duplicates', label: 'kba.tab.duplicates' },
   { key: 'activity', label: 'kba.tab.activity' },
-  { key: 'unanswered', label: 'kb.ask.tab' },
+  // Ask the KB: the access key (superadmin acting as the workspace) and Unanswered questions
+  // (owner + superadmin). Hidden from members, who can use neither.
+  { key: 'ask', label: 'kb.ask.section' },
   { key: 'maint', label: 'tkb.tab.maint' },
 ];
 
@@ -51,6 +54,7 @@ export function KbTab({ on, gen }: { on: boolean; gen: number }) {
     setPrefill(prev => ({ text: question, seq: prev.seq + 1 }));
     setSec('import');
   }, []);
+  const sections = SECTIONS.filter(x => x.key !== 'ask' || ws.canConfigure);
 
   const openChunksFor = useCallback((docId: string) => {
     setChunkReq(prev => ({ id: docId, seq: prev.seq + 1 }));
@@ -64,7 +68,7 @@ export function KbTab({ on, gen }: { on: boolean; gen: number }) {
   return (
     <>
       <div className="subtabs" role="tablist">
-        {SECTIONS.map(x => (
+        {sections.map(x => (
           <button
             key={x.key} type="button" role="tab" aria-selected={sec === x.key}
             className={`subtab${sec === x.key ? ' active' : ''}`} onClick={() => setSec(x.key)}
@@ -93,8 +97,9 @@ export function KbTab({ on, gen }: { on: boolean; gen: number }) {
       <div className={sec === 'activity' ? undefined : 'hidden'}>
         <Activity on={shown('activity')} gen={gen} />
       </div>
-      <div className={sec === 'unanswered' ? undefined : 'hidden'}>
-        <Unanswered on={shown('unanswered')} gen={gen} onAdd={addToKb} />
+      <div className={sec === 'ask' ? undefined : 'hidden'}>
+        {ws.operator ? <AskAccess on={shown('ask')} gen={gen} /> : null}
+        {ws.canConfigure ? <Unanswered on={shown('ask')} gen={gen} onAdd={addToKb} /> : null}
       </div>
       <div className={sec === 'maint' ? undefined : 'hidden'}>
         <Maint on={shown('maint')} gen={gen} />

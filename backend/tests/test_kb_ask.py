@@ -243,3 +243,63 @@ def test_the_wrong_credential_reaches_nothing(api, seed):
     # Feedback on another workspace's question (or a made-up id) is a 404, never a write.
     other = api.post(f"/v1/ask/{uuid.uuid4()}/feedback", headers=_cq(seed), json={"vote": 1})
     assert other.status_code == 404
+
+
+# ---- the workspace's access key (superadmin acting as the workspace only) -----------------------
+def test_the_access_key_generates_regenerates_and_stops_old_keys(api, seed, monkeypatch):
+    from app.config import settings
+    from app.services import llm
+
+    async def fake_call_tool(**kw):
+        return {"language": "en", "found": False, "conflict": False, "reply": "", "steps": [],
+                "conflict_note": "", "sources": []}
+    monkeypatch.setattr(llm, "call_tool", fake_call_tool)
+
+    a = seed["a"]
+    op = {"X-Admin-Token": settings.admin_token, "X-Act-As-Tenant": a["client_id"]}
+    if api.get("/kb/ask/access", headers=op).status_code == 401:
+        pytest.skip("ADMIN_TOKEN not configured in this environment")
+
+    def ask(key):
+        return api.post("/v1/ask", headers={"X-CQ-Key": key, "X-CQ-Tenant": a["client_id"]},
+                        json={"question": "x", "stream": False}).status_code
+
+    integration = None
+    try:
+        before = api.get("/kb/ask/access", headers=op).json()
+        assert before["exists"] is False          # seed's 5-scope connection is not "the" key
+        assert before["tenant_id"] == a["client_id"] and before["base_url"].endswith("/api")
+
+        first = api.post("/kb/ask/access", headers=op).json()
+        integration = first["integration_id"]
+        assert first["api_key"].startswith("cqi_") and first["regenerated"] is False
+        assert ask(first["api_key"]) == 200
+
+        listed = api.get("/kb/ask/access", headers=op).json()
+        assert listed["exists"] and [k["live"] for k in listed["keys"]] == [True]
+        assert all("secret" not in json.dumps(k) and first["api_key"] not in json.dumps(k)
+                   for k in listed["keys"])
+
+        second = api.post("/kb/ask/access", headers=op).json()
+        assert second["regenerated"] is True and second["integration_id"] == integration
+        assert ask(first["api_key"]) == 200 and ask(second["api_key"]) == 200   # 24 h overlap
+        keys = api.get("/kb/ask/access", headers=op).json()["keys"]
+        assert keys[0]["expires_at"] is None and keys[1]["expires_at"] is not None
+
+        stopped = api.post("/kb/ask/access/stop-old", headers=op).json()
+        assert stopped["revoked"] == 1
+        assert ask(first["api_key"]) == 401 and ask(second["api_key"]) == 200
+    finally:
+        if integration:
+            sql(lambda c: c.execute("DELETE FROM integrations WHERE id = $1",
+                                    uuid.UUID(integration)))
+
+
+def test_only_the_superadmin_manages_the_access_key(api, seed):
+    # The workspace's own full-access API key (owner-level) may NOT mint an Ask the KB key...
+    owner = {"X-API-Key": seed["a"]["api_key"]}
+    assert api.get("/kb/ask/access", headers=owner).status_code == 403
+    assert api.post("/kb/ask/access", headers=owner).status_code == 403
+    assert api.post("/kb/ask/access/stop-old", headers=owner).status_code == 403
+    # ...and neither may a chat connection.
+    assert api.get("/kb/ask/access", headers=_cq(seed)).status_code in (401, 403)
