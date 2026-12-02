@@ -125,11 +125,17 @@ class AnthropicAdapter(LLMAdapter):
         survives. With no `on_progress` the deltas are consumed by the SDK and discarded —
         the code path every caller has always run."""
         cl = self._client(res, opts)
+        # A caller reading the answer AS IT IS WRITTEN (`on_json`: Ask the KB's Reply) needs
+        # `eager_input_streaming`. Without it the API buffers and validates each tool-input
+        # parameter before sending any of it, so the whole Reply arrived in one piece after
+        # ~14 s on Haiku (2026-12-02) and the "word by word" stream never moved. Everyone else
+        # keeps the buffered, server-validated request they always sent.
+        sent_tool = {**tool, "eager_input_streaming": True} if (stream and on_json) else tool
         kwargs = dict(
             model=res.model,
             max_tokens=max_tokens,
             system=_system_param(system, cache_system),
-            tools=[tool],
+            tools=[sent_tool],
             tool_choice={"type": "tool", "name": tool["name"]},
             messages=[{"role": "user", "content": user}],
         )
@@ -143,12 +149,20 @@ class AnthropicAdapter(LLMAdapter):
                 message = await cl.messages.create(**kwargs)
         except anthropic.APIError as exc:
             raise _wrap(exc) from exc
+        except ValueError as exc:
+            # Eager streaming hands over the model's JSON unvalidated; the SDK raises ValueError
+            # (from the stream) for JSON it cannot parse at all. Only that error, and only here —
+            # an API error above keeps its own type.
+            raise LLMError(f"The model's answer was not valid JSON: {exc}") from exc
 
         stop = getattr(message, "stop_reason", None)
         found: dict | None = None
         for block in getattr(message, "content", None) or []:
             if getattr(block, "type", None) == "tool_use" and getattr(block, "name", None) == tool["name"]:
-                found = dict(block.input)
+                # Unvalidated (eager) input can come back as a partial object, never a non-dict
+                # we would crash on; every eager caller normalises each field, and a cut-off
+                # answer is still caught by stop_reason below.
+                found = dict(block.input) if isinstance(block.input, dict) else {}
                 break
         if stop == "max_tokens":
             stop = MAX_TOKENS

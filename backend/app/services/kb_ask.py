@@ -354,16 +354,22 @@ async def run(ask: Ask) -> AsyncIterator[tuple[str, dict]]:
     # metered). Retrieving its exception here keeps a failure from logging as "never retrieved".
     call.add_done_callback(lambda t: None if t.cancelled() else t.exception())
 
+    first_ms: int | None = None
     while True:
         getter = asyncio.ensure_future(queue.get())
         done, _ = await asyncio.wait({call, getter}, return_when=asyncio.FIRST_COMPLETED)
         if getter in done:
+            if first_ms is None:
+                first_ms = int((time.monotonic() - started) * 1000)
             yield "reply", {"delta": getter.result()}
             continue
         getter.cancel()
         break
     while not queue.empty():
+        if first_ms is None:
+            first_ms = int((time.monotonic() - started) * 1000)
         yield "reply", {"delta": queue.get_nowait()}
+    base = {**base, "first_reply_ms": first_ms}
 
     try:
         raw = call.result()
@@ -428,13 +434,14 @@ async def _finish(ask: Ask, question: str, result: dict, passages: list[dict],
                 """
                 INSERT INTO kb_ask_questions
                     (client_id, integration_id, operator_ref, question, question_key, language,
-                     outcome, source_documents, latency_ms)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9)
+                     outcome, source_documents, latency_ms, first_reply_ms)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9, $10)
                 RETURNING id
                 """,
                 ask.client_id, ask.integration_id,
                 hash_operator(ask.integration_id, ask.operator_ref), question,
-                question_key(question), result.get("language"), result["outcome"], docs, latency)
+                question_key(question), result.get("language"), result["outcome"], docs, latency,
+                result.get("first_reply_ms"))
     except Exception as exc:  # noqa: BLE001 — the operator still gets the answer
         log.warning("kb_ask: question not recorded (client=%s): %s", ask.client_id, exc)
     return {**result, "id": str(qid) if qid else None, "latency_ms": latency}

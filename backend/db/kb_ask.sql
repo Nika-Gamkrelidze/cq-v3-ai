@@ -32,3 +32,9 @@ CREATE INDEX IF NOT EXISTS kb_ask_questions_client_created
     ON kb_ask_questions (client_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS kb_ask_questions_created
     ON kb_ask_questions (created_at);
+
+-- When the first words of the Reply went out, ms after the question arrived (2026-12-02). The
+-- operator reads from this moment, not from `latency_ms` (the whole answer): it is the number
+-- the "very fast" requirement is about. NULL when no Reply was streamed (not found, conflict,
+-- an error, or a provider that sends the answer in one piece).
+ALTER TABLE kb_ask_questions ADD COLUMN IF NOT EXISTS first_reply_ms integer NULL;

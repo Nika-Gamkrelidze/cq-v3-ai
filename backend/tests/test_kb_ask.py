@@ -132,6 +132,8 @@ async def test_sources_come_first_then_the_reply_streams_then_done(offline, monk
     done = ev[-1][1]
     assert done["outcome"] == "answered" and done["reply"] == answer["reply"]
     assert done["sources_used"] == [1]
+    # When the first words went out is measured (2026-12-02: the "very fast" number).
+    assert isinstance(done["first_reply_ms"], int) and done["first_reply_ms"] <= done["latency_ms"]
     # The model saw the masked question, on the bot's model, as Ask the KB, for this operator.
     kw = calls[0]
     assert "01001012345" not in kw["user"] and "[ID]" in kw["user"]
@@ -150,6 +152,7 @@ async def test_no_passages_means_not_found_and_no_model_call(offline, monkeypatc
     ev = await _events(kb_ask.Ask(client_id="c", question="რამდენია ტარიფი?"))
     assert [n for n, _ in ev] == ["sources", "done"]
     assert ev[-1][1]["outcome"] == "not_found" and ev[-1][1]["reply"] == ""
+    assert ev[-1][1].get("first_reply_ms") is None
 
 
 @pytest.mark.asyncio

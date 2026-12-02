@@ -89,11 +89,16 @@ data: {"delta":"გამოგიგზავნით ელფოსტით
 
 event: done
 data: {"id":"…","outcome":"answered","reply":"…","steps":["…"],"sources_used":[1],
-       "language":"ka","conflict_note":"","latency_ms":2840}
+       "language":"ka","conflict_note":"","latency_ms":9840,"first_reply_ms":1450}
 ```
 
 * `sources` arrives in well under a second (before any AI call). Show the sources at once.
 * `reply` pieces arrive while the AI writes; append them. There may be none (not found, conflict).
+  The first piece usually arrives within 1–2 seconds; the whole answer takes as long as the AI
+  needs to write it (Georgian: roughly 40–60 tokens a second, so a long answer can take 10 s).
+  Show the pieces as they come — that is what makes the panel fast.
+* `done.latency_ms` is the whole answer, `done.first_reply_ms` when its first words went out
+  (`null` when no Reply was written).
 * `done` is **authoritative**: replace the streamed text with `done.reply`, then show
   `done.steps`. Always the last event.
 

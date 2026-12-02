@@ -330,6 +330,12 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   keep two values): `chat_credentials.resolve` then uses `_RESOLVE_SOLE_SQL` — the same joins,
   scopes exactly `{kb:ask}`, exactly one active grant — and the client id still comes from the
   grant row. A chat-bot key, or an Ask key granted a second workspace, still 401s without it.
+  **The Reply streams only because the tool is sent with `eager_input_streaming`**
+  (`llm_anthropic.call_tool`, only when a caller passes `on_json`). Without it Anthropic holds
+  each tool parameter back until it is whole: the first real question (2026-12-02, Haiku 4.5,
+  571 tokens out) showed nothing for 14 s and then the whole Reply at once. Haiku writes Georgian
+  at ~40-60 tokens/s here, so the full answer still takes that long; `kb_ask_questions.
+  first_reply_ms` measures what the operator waits for.
 - **KB curation loop** (`routers/curation.py`, `services/curation/{miner,cluster,propose,apply,
   runner}.py`, `db/curation.sql`, run by `cq-worker`): nightly, per tenant (staggered 02:00–05:00
   UTC), chat turns + call transcripts are mined → clustered → turned into KB **add / update /

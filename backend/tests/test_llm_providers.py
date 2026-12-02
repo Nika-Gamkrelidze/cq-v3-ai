@@ -691,6 +691,39 @@ async def test_anthropic_stream_reports_progress_and_stops_when_the_bar_dies(mon
     assert st.final_calls == 1
 
 
+async def test_anthropic_streams_tool_input_eagerly_only_for_a_live_reader(monkeypatch):
+    """A caller reading the answer as it is written (on_json: Ask the KB) gets
+    `eager_input_streaming`; without it the API holds each parameter back until it is whole, and
+    the Reply arrived in one piece after ~14 s (2026-12-02). Everyone else sends the tool as is."""
+    _pin_resolver(monkeypatch, _resolved("anthropic"))
+    _records(monkeypatch)
+    fake, _, _ = _fake_anthropic(monkeypatch, fragments=('{"ok":', ' true}'))
+    pieces: list[str] = []
+    out = await _call(stream=True, on_json=pieces.append)
+    assert out == ANSWER and "".join(pieces) == '{"ok": true}'
+    [sent] = fake.kwargs["tools"]
+    assert sent["eager_input_streaming"] is True and sent["name"] == TOOL["name"]
+    assert "eager_input_streaming" not in TOOL, "the caller's tool dict is never mutated"
+
+    for kw in ({"stream": True, "on_progress": lambda n: None}, {"stream": True}, {}):
+        fake, _, _ = _fake_anthropic(monkeypatch)
+        await _call(**kw)
+        assert fake.kwargs["tools"] == [TOOL], kw
+
+
+async def test_anthropic_unparseable_eager_json_is_an_llm_error(monkeypatch):
+    _pin_resolver(monkeypatch, _resolved("anthropic"))
+    recorded = _records(monkeypatch)
+    _, st, _ = _fake_anthropic(monkeypatch)
+
+    async def broken():
+        raise ValueError("Unable to parse tool parameter JSON from model")
+    st.get_final_message = broken
+    with pytest.raises(llm.LLMError, match="not valid JSON"):
+        await _call(stream=True, on_json=lambda piece: None)
+    assert recorded and recorded[0]["ok"] is False
+
+
 async def test_anthropic_max_tokens_is_truncation_after_usage_is_recorded(monkeypatch):
     _pin_resolver(monkeypatch, _resolved("anthropic"))
     recorded = _records(monkeypatch)
