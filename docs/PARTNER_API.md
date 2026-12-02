@@ -141,6 +141,30 @@ accuracy score), and **`scoring`** (per-dimension score + weighted total against
 - `GET /v1/jobs?status=&batch_id=&limit=&offset=` — list your jobs (paginated, `next_offset`).
 - `GET /v1/analyses/batch/{batch_id}` — `{complete, totals:{done,error,…}, jobs:[…]}`.
 
+### Bulk analysis — many calls, chosen checks, optionally half-price AI
+The workbench's checks (fact-check, sentiment of the words, summary, CRM form, score) over many
+calls. **Economy** sends the AI work through the AI provider's batch mode: 50 % cheaper, results
+within 24 h (usually within an hour); **now** runs it live at the normal price. Transcription
+costs the same either way. Full design: `docs/BULK_ANALYSIS.md`.
+
+```bash
+RUN=$(curl -s -X POST $BASE/v1/bulk -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"mode":"economy","checks":["factcheck","semantic","summary","crm","score"],"name":"Nov"}' \
+  | jq -r .id)
+curl -s -X POST $BASE/v1/bulk/$RUN/files -H "X-API-Key: $KEY" -F "file=@a.mp3" -F "external_ref=call-1"
+curl -s -X POST $BASE/v1/bulk/$RUN/files -H "X-API-Key: $KEY" -F "file=@b.mp3" -F "external_ref=call-2"
+curl -s -X POST $BASE/v1/bulk/$RUN/start -H "X-API-Key: $KEY"
+curl -s $BASE/v1/bulk/$RUN -H "X-API-Key: $KEY"
+# -> {"status":"running","files":2,"done":1,"items":[{"job_id":"…","external_ref":"call-1",
+#      "status":"done","checks":{"factcheck":{"status":"done"},…}}, …],
+#     "ai_requests":{"queued":0,"in_batch":6,"answered":10}}
+```
+
+- One file per `POST …/files` (≤ 100 MB, ≤ 200 per run); each file pays its units when added
+  (one for the call, one per check). `POST …/cancel` stops files not yet started.
+- Read the results by each item's `job_id`: `GET /v1/jobs/{job_id}` (fact-check, sentiment,
+  score). Summaries and CRM drafts are in the workspace.
+
 ---
 
 ## Async lifecycle

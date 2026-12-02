@@ -38,7 +38,7 @@ import anthropic
 
 from ..config import settings
 from ..db import pool
-from . import ai_resolve, attribution
+from . import ai_resolve, attribution, llm_batch
 from .ai_resolve import Resolved
 from .providers import llm_anthropic, llm_gemini, llm_openai
 from .providers.llm_base import (  # noqa: F401 — re-exported: call sites use llm.LLMError etc.
@@ -188,7 +188,7 @@ def _record(*, feature: str, client_id: str | None, integration_id: str | None, 
             capability: str = "llm", conversation_id: str | None = None,
             turn_id: str | None = None, suggest_ref: str | None = None,
             summary_id: str | None = None, audio_seconds: float | None = None,
-            characters: int | None = None) -> None:
+            characters: int | None = None, batch: bool = False) -> None:
     """Fire-and-forget one `llm_usage` row. Accounting must never fail a turn.
 
     Deliberately not awaited and deliberately not holding a pool connection across the LLM
@@ -246,6 +246,7 @@ def _record(*, feature: str, client_id: str | None, integration_id: str | None, 
         _uuid_or_none(summary_id),
         float(audio_seconds) if audio_seconds is not None else None,
         int(characters) if characters is not None else None,
+        bool(batch),
     )
     try:
         task = asyncio.create_task(_write_usage(row))
@@ -305,9 +306,9 @@ async def _write_usage(row: tuple) -> None:
                                        cache_read_tokens, cache_creation_tokens, latency_ms, ok,
                                        actor, job_id, byo, provider, connection_id,
                                        capability, conversation_id, turn_id, suggest_ref,
-                                       summary_id, audio_seconds, characters)
+                                       summary_id, audio_seconds, characters, batch)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::uuid, $13, $14,
-                        $15::uuid, $16, $17::uuid, $18::uuid, $19, $20::uuid, $21, $22)
+                        $15::uuid, $16, $17::uuid, $18::uuid, $19, $20::uuid, $21, $22, $23)
                 """, *row)
     except Exception as exc:  # noqa: BLE001 — cost accounting can never break a turn
         log.warning("llm_usage write failed: %s", exc)
@@ -358,6 +359,17 @@ async def call_tool(*, feature: str, client_id: str | None, api_key: str, model:
     """
     res = _with_model(await _resolve(client_id, api_key, model), model_override)
     adapter = _adapter(res)
+    if llm_batch.batchable(client_id=client_id, adapter=adapter, on_json=on_json,
+                           on_progress=on_progress):
+        # Bulk analysis, Economy mode (docs/BULK_ANALYSIS.md): the request goes into the
+        # provider's half-price batch and this waits — possibly hours — for its answer. No
+        # admission slot is held while it waits; the usage row is written when the answer
+        # arrives (llm_batch.poll), so nothing is recorded here.
+        result = await llm_batch.call(
+            res, adapter, feature=feature, client_id=client_id, actor=actor, job_id=job_id,
+            system=system, user=user, tool=tool, max_tokens=max_tokens,
+            cache_system=cache_system)
+        return _tool_input(result, adapter, tool, max_tokens)
     started = time.monotonic()
     # Only passed when used: an adapter (or a test double) that predates it keeps working.
     extra = {"on_json": on_json} if on_json is not None else {}
@@ -382,7 +394,12 @@ async def call_tool(*, feature: str, client_id: str | None, api_key: str, model:
             actor=actor, job_id=job_id, byo=res.byo,
             provider=res.provider, connection_id=res.connection_id,
             conversation_id=conversation_id, turn_id=turn_id, suggest_ref=suggest_ref)
+    return _tool_input(result, adapter, tool, max_tokens)
 
+
+def _tool_input(result, adapter: LLMAdapter, tool: dict, max_tokens: int) -> dict:
+    """The forced tool's input, or the error the call sites expect — the same for a live
+    answer and a batch answer."""
     if result["stop_reason"] == MAX_TOKENS:
         raise LLMTruncatedError(
             f"The model ran out of output budget ({max_tokens} tokens) before finishing.")

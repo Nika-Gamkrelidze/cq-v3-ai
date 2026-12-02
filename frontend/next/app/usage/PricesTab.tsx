@@ -31,11 +31,13 @@ const fromValue = (d: string, orig: string | null): string => {
   return d === today() ? new Date().toISOString() : d;
 };
 
-type PriceForm = { id: string | null; orig: string | null; provider: string; model: string; capability: string; from: string; note: string }
+type PriceForm = { id: string | null; orig: string | null; provider: string; model: string; capability: string; from: string; note: string;
+  /** Batch discount in percent (bulk analysis, Economy) — 50 at every provider today. */
+  batch: string }
   & Record<PriceField, string>;
 
 const EMPTY_PRICE: PriceForm = {
-  id: null, orig: null, provider: '', model: '', capability: '', from: today(), note: '',
+  id: null, orig: null, provider: '', model: '', capability: '', from: today(), note: '', batch: '50',
   input_per_mtok: '', output_per_mtok: '', cache_write_per_mtok: '', cache_read_per_mtok: '',
   audio_per_hour: '', chars_per_k: '',
 };
@@ -143,6 +145,7 @@ export default function PricesTab({ t }: { t: T }): JSX.Element {
           setPriceForm({
             id: r.id, orig: r.effective_from, provider: r.provider, model: r.model, capability: r.capability ?? '',
             from: day(r.effective_from), note: r.note ?? '',
+            batch: r.batch_discount_pct == null ? '50' : String(r.batch_discount_pct),
             ...Object.fromEntries(PRICE_FIELDS.map(f => [f, r[f] === null ? '' : String(r[f])])) as Record<PriceField, string>,
           });
           requestAnimationFrame(() => document.getElementById('price-form')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
@@ -327,6 +330,7 @@ function PriceEditor({ form, setForm, d, t, onSaved }: {
       provider: form.provider, model: form.model, capability: form.capability || null,
       effective_from: fromValue(form.from, form.orig), note: form.note,
       ...Object.fromEntries(PRICE_FIELDS.map(f => [f, num(form[f])])),
+      batch_discount_pct: num(form.batch),
     };
     try {
       await apiSend(form.id ? 'PUT' : 'POST', `/admin/usage/prices${form.id ? `/${form.id}` : ''}`, body, { scope: 'admin' });
@@ -401,6 +405,11 @@ function PriceEditor({ form, setForm, d, t, onSaved }: {
               onChange={e => setForm({ ...form, [f]: e.target.value })} />
           </Field>
         ))}
+        <Field id={`${uid}-batch`} label={t('um.f.batch')}>
+          <input id={`${uid}-batch`} type="number" min={0} max={100} step="any" inputMode="decimal"
+            value={form.batch} title={t('um.f.batch.tip')}
+            onChange={e => setForm({ ...form, batch: e.target.value })} />
+        </Field>
       </div>
       <div style={{ marginTop: 10 }}>
         <Field id={`${uid}-note`} label={t('um.note')} wide>

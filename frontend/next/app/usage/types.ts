@@ -256,6 +256,9 @@ export type PriceRow = {
   created_at: string;
   created_by: string | null;
   updated_at: string | null;
+  /** The provider's discount on a call answered through its batch mode (bulk analysis,
+      Economy): a percentage taken off the token cost of a batch call. 50 by default. */
+  batch_discount_pct?: number | null;
 } & Record<PriceField, number | null>;
 
 export interface MarkupRow {

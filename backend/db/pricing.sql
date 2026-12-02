@@ -47,6 +47,15 @@ CREATE TABLE IF NOT EXISTS ai_prices (
     updated_by           text
 );
 
+-- The provider's discount for a call answered through its BATCH mode (Anthropic, OpenAI and
+-- Google all take 50 % off every token of a batch request). Applied to the token cost of a call
+-- with llm_usage.batch (bulk analysis, Economy mode); editable per row like any other price.
+ALTER TABLE ai_prices ADD COLUMN IF NOT EXISTS batch_discount_pct numeric(6,3) NOT NULL DEFAULT 50;
+DO $$ BEGIN
+  ALTER TABLE ai_prices ADD CONSTRAINT ai_prices_batch_discount_range
+    CHECK (batch_discount_pct >= 0 AND batch_discount_pct <= 100);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_prices_version
   ON ai_prices (provider, model, COALESCE(capability, ''), effective_from);
 CREATE INDEX IF NOT EXISTS idx_ai_prices_lookup
@@ -145,6 +154,10 @@ LANGUAGE sql STABLE AS $fn$
                     + COALESCE(u.cache_read_tokens, 0)
                         * COALESCE(p.cache_read_per_mtok, p.input_per_mtok, 0)
                     ) / 1000000
+                    -- A batch call: every token at the batch discount (cache reads and writes
+                    -- too — the provider's discounts stack).
+                    * CASE WHEN u.batch THEN 1 - COALESCE(p.batch_discount_pct, 50) / 100
+                           ELSE 1 END
                WHEN (k.secs > 0 AND p.audio_per_hour IS NOT NULL)
                  OR (k.chars > 0 AND p.chars_per_k IS NOT NULL)
                THEN k.secs::numeric  * COALESCE(p.audio_per_hour, 0) / 3600
@@ -199,7 +212,7 @@ DROP TRIGGER IF EXISTS trg_llm_usage_price ON llm_usage;
 CREATE TRIGGER trg_llm_usage_price
   BEFORE INSERT OR UPDATE OF input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                              audio_seconds, characters, provider, model, capability, client_id,
-                             created_at, byo
+                             created_at, byo, batch
   ON llm_usage FOR EACH ROW EXECUTE FUNCTION llm_usage_price_trg();
 
 -- Calls recorded before pricing existed: costed once (zero for own-key and local calls, NULL

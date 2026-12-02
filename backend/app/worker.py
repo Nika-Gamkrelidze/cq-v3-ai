@@ -51,8 +51,8 @@ import time
 
 from . import db
 from .config import settings
-from .services import (audio_convert, chat_store, health_metrics, kb_ask, kb_reembed, noc_history,
-                       retention, settings_store)
+from .services import (audio_convert, bulk, chat_store, embeddings, health_metrics, kb_ask,
+                       kb_reembed, llm_batch, noc_history, retention, settings_store)
 from .services.curation import apply as curation_apply
 from .services.curation import runner as curation_runner
 
@@ -129,6 +129,20 @@ CONVERT_SWEEP_TICK_S = 600.0
 # there is no reason to run every minute.
 HEALTH_PURGE_INTERVAL_S = 3600.0
 
+# ---- Batch-mode AI calls (bulk analysis, Economy) ---------------------------------------------
+# llm_batch.flush submits each workspace's waiting requests as one provider batch (a request waits
+# llm_batch.FLUSH_AFTER_S for company); llm_batch.poll reads the open batches (each at most every
+# POLL_EVERY_S) and wakes the analysers whose answers arrived. Both are cheap when idle: one
+# indexed query each.
+BATCH_FLUSH_TICK_S = 15.0
+BATCH_POLL_TICK_S = 30.0
+# Bulk analysis: start a task for each unfinished file of a running run (services/bulk.py). The
+# tasks outlive the tick; a file's own work (transcription, checks, batch waits) runs in them.
+BULK_TICK_S = 10.0
+# Embedding calls in flight in this process. A batch of answers can wake hundreds of fact-checks
+# at once, each retrieving passages for its claims; the encoder serves them in turn.
+WORKER_EMBED_CONCURRENCY = 4
+
 # Shutdown budget. Must stay BELOW the compose `stop_grace_period`, or the "graceful" path is
 # never actually taken.
 SHUTDOWN_TIMEOUT_S = 45.0
@@ -145,7 +159,9 @@ REQUIRED_TABLES = ("copilot_suggestions", "curation_runs", "curation_proposals",
                    # and logged UndefinedColumnError.
                    "tts_requests",
                    # health.sql — read by health_purge.
-                   "system_metrics", "tenant_load", "noc_snapshots")
+                   "system_metrics", "tenant_load", "noc_snapshots",
+                   # llm_batch.sql and bulk.sql — batch_flush / batch_poll / bulk_tick.
+                   "llm_batches", "llm_batch_requests", "bulk_runs", "bulk_items")
 # Bounded wait for those tables. Backs off 1 -> 2 -> 4 -> 8 s, capped, and gives up after this
 # long: if the api is genuinely broken the worker should start anyway and let each duty fail
 # loudly on its own interval, rather than sit silent forever pretending to be healthy.
@@ -159,7 +175,9 @@ _stop = asyncio.Event()
 # for usage_detail.sql as a whole (its ALTERs apply together): a curation call that ran in the
 # window between a deploy's container start and the api's migration would otherwise lose its
 # usage row to an UndefinedColumnError that `_write_usage` swallows.
-REQUIRED_COLUMNS = (("llm_usage", "characters"),)
+REQUIRED_COLUMNS = (("llm_usage", "characters"),
+                    # llm_batch.sql: a batch answer's usage row says it was a batch call.
+                    ("llm_usage", "batch"))
 
 
 async def _await_schema() -> bool:
@@ -383,6 +401,24 @@ async def _convert_sweep() -> None:
     await audio_convert.sweep_expired()
 
 
+async def _bulk_tick() -> None:
+    started = await bulk.tick()
+    if started:
+        log.info("bulk: %s file(s) started", started)
+
+
+async def _batch_flush() -> None:
+    sent = await llm_batch.flush()
+    if sent:
+        log.info("batch flush: %s request(s) submitted", sent)
+
+
+async def _batch_poll() -> None:
+    answered = await llm_batch.poll()
+    if answered:
+        log.info("batch poll: %s answer(s) stored", answered)
+
+
 async def _health_purge() -> None:
     """Delete server-health rows older than the operator's retention. The retention is re-read
     every tick, so a change in the console's Health tab takes effect on the next hour without
@@ -476,7 +512,7 @@ async def main() -> None:
         "kb_reembed_poll=%ss doc_pause=%ss reclaim_after=%ss | health_purge=%ss | "
         "db_pool=%s-%s | migrations=api-only sweep_stuck_jobs=api-only",
         "reap_stale_suggestions,curation_pass,apply_accepted_proposals,kb_reembed_pass,"
-        "retention_purge,convert_sweep,health_purge",
+        "retention_purge,convert_sweep,health_purge,batch_flush,batch_poll,bulk_tick",
         REAP_INTERVAL_S, REAP_STALE_AFTER_S,
         CURATION_WINDOW_START_S // 3600, (CURATION_WINDOW_START_S + CURATION_WINDOW_S) // 3600,
         CURATION_TICK_S, CURATION_APPLY_INTERVAL_S,
@@ -484,6 +520,8 @@ async def main() -> None:
         HEALTH_PURGE_INTERVAL_S,
         settings.db_pool_min, settings.db_pool_max,
     )
+
+    embeddings.limit_concurrency(WORKER_EMBED_CONCURRENCY)
 
     # Before the first sweep, not between duties: every duty touches tables the api creates.
     await _await_schema()
@@ -510,6 +548,11 @@ async def main() -> None:
                             name="convert_sweep"),
         asyncio.create_task(_run_duty("health_purge", HEALTH_PURGE_INTERVAL_S, _health_purge),
                             name="health_purge"),
+        asyncio.create_task(_run_duty("batch_flush", BATCH_FLUSH_TICK_S, _batch_flush),
+                            name="batch_flush"),
+        asyncio.create_task(_run_duty("batch_poll", BATCH_POLL_TICK_S, _batch_poll),
+                            name="batch_poll"),
+        asyncio.create_task(_run_duty("bulk_tick", BULK_TICK_S, _bulk_tick), name="bulk_tick"),
     ]
     try:
         await _stop.wait()

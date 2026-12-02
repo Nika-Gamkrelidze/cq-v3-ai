@@ -131,14 +131,8 @@ class AnthropicAdapter(LLMAdapter):
         # ~14 s on Haiku (2026-12-02) and the "word by word" stream never moved. Everyone else
         # keeps the buffered, server-validated request they always sent.
         sent_tool = {**tool, "eager_input_streaming": True} if (stream and on_json) else tool
-        kwargs = dict(
-            model=res.model,
-            max_tokens=max_tokens,
-            system=_system_param(system, cache_system),
-            tools=[sent_tool],
-            tool_choice={"type": "tool", "name": tool["name"]},
-            messages=[{"role": "user", "content": user}],
-        )
+        kwargs = self._request(res, system=system, user=user, tool=sent_tool,
+                               max_tokens=max_tokens, cache_system=cache_system)
         try:
             if stream:
                 async with cl.messages.stream(**kwargs) as st:
@@ -154,24 +148,74 @@ class AnthropicAdapter(LLMAdapter):
             # (from the stream) for JSON it cannot parse at all. Only that error, and only here —
             # an API error above keeps its own type.
             raise LLMError(f"The model's answer was not valid JSON: {exc}") from exc
+        return _tool_result(message, tool["name"], res.model)
 
-        stop = getattr(message, "stop_reason", None)
-        found: dict | None = None
-        for block in getattr(message, "content", None) or []:
-            if getattr(block, "type", None) == "tool_use" and getattr(block, "name", None) == tool["name"]:
-                # Unvalidated (eager) input can come back as a partial object, never a non-dict
-                # we would crash on; every eager caller normalises each field, and a cut-off
-                # answer is still caught by stop_reason below.
-                found = dict(block.input) if isinstance(block.input, dict) else {}
-                break
-        if stop == "max_tokens":
-            stop = MAX_TOKENS
-        elif found is not None:
-            stop = TOOL_USE
-        else:
-            stop = stop or END_TURN
-        return ToolResult(input=found, usage=usage_of(message), stop_reason=stop,
-                          model=getattr(message, "model", None) or res.model or "")
+    @staticmethod
+    def _request(res: Resolved, *, system: str, user: str, tool: dict, max_tokens: int,
+                 cache_system: bool) -> dict:
+        """The Messages API request of one forced tool call — the ONE place it is built, so a
+        batch line is exactly the request a live call sends."""
+        return dict(
+            model=res.model,
+            max_tokens=max_tokens,
+            system=_system_param(system, cache_system),
+            tools=[tool],
+            tool_choice={"type": "tool", "name": tool["name"]},
+            messages=[{"role": "user", "content": user}],
+        )
+
+    # ---- batch mode (bulk analysis, services/llm_batch.py) ---------------------------------
+    supports_batch = True
+
+    def batch_params(self, res: Resolved, *, system: str, user: str, tool: dict,
+                     max_tokens: int, cache_system: bool) -> dict:
+        params = self._request(res, system=system, user=user, tool=tool,
+                               max_tokens=max_tokens, cache_system=cache_system)
+        if params["system"] is anthropic.NOT_GIVEN:
+            del params["system"]                       # a sentinel, not JSON
+        return params
+
+    async def batch_submit(self, res: Resolved, requests: list[tuple[str, dict]],
+                           *, opts: dict) -> str:
+        cl = self._client(res, opts)
+        try:
+            batch = await cl.messages.batches.create(
+                requests=[{"custom_id": cid, "params": params} for cid, params in requests])
+        except anthropic.APIError as exc:
+            raise _wrap(exc) from exc
+        return str(batch.id)
+
+    async def batch_status(self, res: Resolved, batch_id: str, *, opts: dict) -> str:
+        cl = self._client(res, opts)
+        try:
+            batch = await cl.messages.batches.retrieve(batch_id)
+        except anthropic.NotFoundError:
+            return "failed"
+        except anthropic.APIError as exc:
+            raise _wrap(exc) from exc
+        return "ended" if batch.processing_status == "ended" else "in_progress"
+
+    async def batch_results(self, res: Resolved, batch_id: str, tool_names: dict[str, str],
+                            *, opts: dict):
+        cl = self._client(res, opts)
+        try:
+            lines = await cl.messages.batches.results(batch_id)
+            async for line in lines:
+                cid = str(line.custom_id)
+                outcome = line.result
+                kind = getattr(outcome, "type", "")
+                if kind == "succeeded":
+                    yield cid, _tool_result(outcome.message, tool_names.get(cid, ""),
+                                            res.model), ""
+                elif kind == "errored":
+                    err = getattr(getattr(outcome, "error", None), "error", None) \
+                        or getattr(outcome, "error", None)
+                    yield cid, None, (getattr(err, "message", None) or str(err) or "errored")
+                else:                                  # canceled | expired
+                    yield cid, None, f"The batch request was {kind or 'not answered'}."
+        except anthropic.APIError as exc:
+            raise _wrap(exc) from exc
+
 
     async def stream_text(self, res: Resolved, *, system: str, user: str, max_tokens: int,
                           opts: dict, usage: StreamUsage) -> AsyncIterator[str]:
@@ -191,3 +235,25 @@ class AnthropicAdapter(LLMAdapter):
         usage.model = getattr(message, "model", None) or res.model
         usage.usage = usage_of(message)
         usage.stop_reason = getattr(message, "stop_reason", None)
+
+
+def _tool_result(message, tool_name: str, model: str | None) -> ToolResult:
+    """A Messages API response -> the forced tool's input, usage and stop reason. Shared by the
+    live call and the batch results, so both read an answer the same way."""
+    stop = getattr(message, "stop_reason", None)
+    found: dict | None = None
+    for block in getattr(message, "content", None) or []:
+        if getattr(block, "type", None) == "tool_use" and getattr(block, "name", None) == tool_name:
+            # Unvalidated (eager) input can come back as a partial object, never a non-dict
+            # we would crash on; every eager caller normalises each field, and a cut-off
+            # answer is still caught by stop_reason below.
+            found = dict(block.input) if isinstance(block.input, dict) else {}
+            break
+    if stop == "max_tokens":
+        stop = MAX_TOKENS
+    elif found is not None:
+        stop = TOOL_USE
+    else:
+        stop = stop or END_TURN
+    return ToolResult(input=found, usage=usage_of(message), stop_reason=stop,
+                      model=getattr(message, "model", None) or model or "")

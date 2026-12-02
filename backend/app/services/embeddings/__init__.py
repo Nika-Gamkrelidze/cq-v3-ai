@@ -86,6 +86,22 @@ async def get_provider(purpose: str = "ingest"):
         return provider
 
 
+# An optional ceiling on embedding calls in flight in THIS process. Off (None) by default: the
+# api's requests are naturally bounded. cq-worker turns it on (`limit_concurrency`) because bulk
+# analysis can wake hundreds of fact-checks at once when a batch of answers arrives, each
+# retrieving passages for its claims — a burst the self-hosted encoder would queue past our
+# client's timeout.
+_LIMIT: asyncio.Semaphore | None = None
+
+
+def limit_concurrency(n: int | None) -> None:
+    global _LIMIT
+    _LIMIT = asyncio.Semaphore(n) if n and n > 0 else None
+
+
 async def embed_texts(texts: list[str], *, purpose: str = "ingest") -> list[list[float]]:
     provider = await get_provider(purpose)
-    return await provider.embed(texts, purpose=purpose)
+    if _LIMIT is None:
+        return await provider.embed(texts, purpose=purpose)
+    async with _LIMIT:
+        return await provider.embed(texts, purpose=purpose)

@@ -164,6 +164,11 @@ async def run_startup_migrations() -> list[str]:
         await _apply(conn, "chat_engines.sql")
         # kb_ask.sql: Ask the KB's question log (masked, 30 days). After clients exists.
         await _apply(conn, "kb_ask.sql")
+        # llm_batch.sql: batch-mode AI requests for bulk analysis, and llm_usage.batch — which
+        # pricing.sql's costing reads, so BEFORE it.
+        await _apply(conn, "llm_batch.sql")
+        # bulk.sql: bulk analysis runs and their files. After analyzer.sql (audio_jobs).
+        await _apply(conn, "bulk.sql")
         # pricing.sql: the price list, the billing markup, and each call's cost stored on
         # llm_usage by trigger. LAST, always: its costing function takes the llm_usage row
         # type, so every column it reads must already exist.

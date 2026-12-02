@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db
-from .routers import (admin, ai_admin, ai_tenant, analyze, auth, calls, chat, chat_config,
+from .routers import (admin, ai_admin, ai_tenant, analyze, auth, bulk, calls, chat, chat_config,
                      convert, crm, curation, kb, kb_admin, kb_ask, noc_history as noc_history_router,
                      partner, recordings, scoring, sentiment, tenants,
                      transcription as transcription_router, tts, usage_admin)
@@ -338,6 +338,9 @@ app.include_router(recordings.router)
 # CRM analyser: /crm/* (a workspace's forms, import/export, review), /recordings/{id}/crm (fill
 # one from a call) and /admin/crm/default-form. Root only: workspace and superadmin surfaces.
 app.include_router(crm.router)
+# Bulk analysis: /bulk/* — many recordings, the same checks, optionally at the provider's batch
+# price (docs/BULK_ANALYSIS.md). Also under /v1 below: a workspace API key runs it the same way.
+app.include_router(bulk.router)
 # AI provider registry: /admin/ai/* (connections, assignments, catalog — superadmin) and
 # /ai/config (the workspace's own keys — owner). Root only, like the other settings routers.
 app.include_router(ai_admin.router)
@@ -353,6 +356,7 @@ app.include_router(noc_history_router.router)         # /admin/noc/history*, /ad
 app.include_router(partner.router)                 # /v1/account, /v1/analyses, ...
 app.include_router(kb.router, prefix="/v1")        # /v1/kb/*
 app.include_router(tts.router, prefix="/v1")       # /v1/tts, /v1/voices, /v1/languages
+app.include_router(bulk.router, prefix="/v1")      # /v1/bulk/*
 
 # ---- Conversational AI (the chat site's server-to-server surface) -----------
 # Everything behind nginx's `/api/v1/chat/` location, including the P0 transport probe that used

@@ -28,6 +28,10 @@ from . import usage
 # per thousand, audio per hour.
 PRICE_FIELDS = ("input_per_mtok", "output_per_mtok", "cache_write_per_mtok",
                 "cache_read_per_mtok", "audio_per_hour", "chars_per_k")
+# The provider's discount on a call answered through its batch mode (bulk analysis, Economy):
+# 50 % at Anthropic, OpenAI and Google. A field of the price row, so a provider that changes it
+# is a new price version like any other change.
+DEFAULT_BATCH_DISCOUNT = Decimal("50")
 MAX_PRICE = Decimal("1000000")
 MAX_MARKUP = Decimal("10000")
 
@@ -109,9 +113,11 @@ def clean_price(body: dict) -> dict:
     prices = {f: _money(body.get(f), f, MAX_PRICE) for f in PRICE_FIELDS}
     if all(v is None for v in prices.values()):
         raise PricingError("Set at least one price.")
+    batch = _money(body.get("batch_discount_pct"), "batch_discount_pct", Decimal("100"))
     return {"provider": provider, "model": model, "capability": capability,
             "effective_from": _when(body.get("effective_from")),
-            "note": _text(body.get("note"), "note", 500, required=False), **prices}
+            "note": _text(body.get("note"), "note", 500, required=False), **prices,
+            "batch_discount_pct": DEFAULT_BATCH_DISCOUNT if batch is None else batch}
 
 
 def clean_markup(body: dict) -> dict:
@@ -244,7 +250,8 @@ async def _reprice_markup(conn, clients: set[str | None], since: datetime) -> in
 # ---------------------------------------------------------------------------------------------
 # Writes — each one, and the re-costing it causes, in one transaction.
 # ---------------------------------------------------------------------------------------------
-_PRICE_COLS = ["provider", "model", "capability", "effective_from", "note", *PRICE_FIELDS]
+_PRICE_COLS = ["provider", "model", "capability", "effective_from", "note", *PRICE_FIELDS,
+               "batch_discount_pct"]
 
 
 async def add_price(body: dict, actor: str) -> dict:

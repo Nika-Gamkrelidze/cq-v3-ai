@@ -35,6 +35,7 @@ import { CrmTab } from './CrmTab';
 import { makeJson, makeSend, SCOPE, WsContext, type TabName, type Ws } from './ctx';
 import { Gate } from './Gate';
 import { HealthTab } from './HealthTab';
+import { BulkTab } from './BulkTab';
 import { HistoryTab } from './HistoryTab';
 import { KbTab } from './KbTab';
 import { RubricTab } from './RubricTab';
@@ -69,6 +70,9 @@ const CONSOLE_HREF = '/console';
 const TABS: { key: TabName; icon: string; label: string; operatorOnly?: boolean }[] = [
   { key: 'kb', icon: '📚', label: 'tab.kb' },
   { key: 'analyze', icon: '🎧', label: 'tab.analyze' },
+  /* Beside the one-call workbench: the same checks over many calls, optionally at the AI
+     provider's half-price batch (docs/BULK_ANALYSIS.md). Results land in History. */
+  { key: 'bulk', icon: '📦', label: 'bk.tab' },
   { key: 'rubric', icon: '🎯', label: 'tab.scoring' },
   /* Beside the rubric: the other thing a workspace defines once and every analysed call is
      measured against — here, the CRM form the AI fills from the call. */
@@ -411,6 +415,7 @@ export default function WorkspacePage() {
               workbench, which History opens rows into, survives a trip through other tabs. */}
           <section className={`panel${tab === 'kb' ? ' active' : ''}`}><KbTab on={tab === 'kb'} gen={genState} /></section>
           <section className={`panel${tab === 'analyze' ? ' active' : ''}`}><AnalyseTab wbRef={wbRef} /></section>
+          <section className={`panel${tab === 'bulk' ? ' active' : ''}`}><BulkTab on={tab === 'bulk'} gen={genState} /></section>
           <section className={`panel${tab === 'rubric' ? ' active' : ''}`}><RubricTab on={tab === 'rubric'} gen={genState} /></section>
           <section className={`panel${tab === 'crm' ? ' active' : ''}`}><CrmTab on={tab === 'crm'} gen={genState} /></section>
           <section className={`panel${tab === 'sentiment' ? ' active' : ''}`}><SentimentTab on={tab === 'sentiment'} gen={genState} /></section>

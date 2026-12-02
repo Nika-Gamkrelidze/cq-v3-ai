@@ -239,6 +239,31 @@ PROBE_OPTS: dict = dict(timeout=httpx.Timeout(20.0, connect=3.0), max_retries=0)
 class LLMAdapter(ABC):
     provider: str = ""      # the catalog id: anthropic | openai | gemini
     label: str = ""         # for error text a human reads
+    # The provider's batch mode (half price, answers within 24 h) — used by bulk analysis
+    # through services/llm_batch.py. An adapter that says False is called live instead, at the
+    # normal price, inside the same bulk run.
+    supports_batch: bool = False
+
+    def batch_params(self, res: Resolved, *, system: str, user: str, tool: dict,
+                     max_tokens: int, cache_system: bool) -> dict:
+        """The request one forced tool call would send, as JSON-safe data with no key in it —
+        what a batch line carries and what `llm_batch` hashes and stores."""
+        raise NotImplementedError
+
+    async def batch_submit(self, res: Resolved, requests: list[tuple[str, dict]],
+                           *, opts: dict) -> str:
+        """Submit [(custom_id, batch_params)] as one batch -> the provider's batch id."""
+        raise NotImplementedError
+
+    async def batch_status(self, res: Resolved, batch_id: str, *, opts: dict) -> str:
+        """`in_progress` | `ended` (results can be read) | `failed`."""
+        raise NotImplementedError
+
+    def batch_results(self, res: Resolved, batch_id: str, tool_names: dict[str, str],
+                      *, opts: dict) -> AsyncIterator[tuple[str, ToolResult | None, str]]:
+        """Yield (custom_id, ToolResult or None, error text) for every request of an ended
+        batch. `tool_names` maps custom_id -> the forced tool's name, to find its answer."""
+        raise NotImplementedError
 
     @abstractmethod
     async def call_tool(self, res: Resolved, *, system: str, user: str, tool: dict,

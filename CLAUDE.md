@@ -336,6 +336,25 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   571 tokens out) showed nothing for 14 s and then the whole Reply at once. Haiku writes Georgian
   at ~40-60 tokens/s here, so the full answer still takes that long; `kb_ask_questions.
   first_reply_ms` measures what the operator waits for.
+- **Bulk analysis** (2026-12-02; `services/bulk.py`, `routers/bulk.py` at `/bulk/*` AND
+  `/v1/bulk/*`, `services/llm_batch.py`, `db/bulk.sql`, `db/llm_batch.sql`, workspace tab
+  `app/workspace/BulkTab.tsx`; design **`docs/BULK_ANALYSIS.md`**). Many calls, the workbench's
+  checks (`factcheck`, `semantic` — the words only, `summary`, `crm`, `score` after the first
+  two). A run is created, its files added ONE PER REQUEST (each pays 1 + one unit per check, as
+  the workbench charges), then started; `cq-worker`'s `bulk_tick` runs every file: transcribe
+  live, then the checks, results stored exactly where the workbench stores them. **Economy**
+  runs the checks inside `llm_batch.scope()`: `llm.call_tool` then stores the request
+  (`llm_batch_requests`, keyed by a hash of the exact request) and waits; `batch_flush`
+  submits each workspace's queued requests as one Anthropic Message Batch, `batch_poll` stores
+  the answers, writes the usage rows (`llm_usage.batch = true`) and wakes the analysers. Do not
+  undo: a bulk recording waits as `waiting` (the api's startup sweep fails `queued` /
+  `transcribing` / `analyzing`); the caller's `external_ref` lives on `bulk_items`, NOT on
+  `audio_jobs` (unique per workspace there — the `/v1/analyses` idempotency key); no API key is
+  ever stored (re-resolved per submit/poll); a live reader (`on_json` / `on_progress`) and a
+  provider without `supports_batch` are never batched; only Anthropic batches in v1.
+  `ai_prices.batch_discount_pct` (default 50, editable in *Prices & markup*) comes off the
+  token cost of a batch call in `usage_price`. The worker caps its own embedding calls
+  (`embeddings.limit_concurrency(4)`): a returning batch can wake hundreds of fact-checks.
 - **KB curation loop** (`routers/curation.py`, `services/curation/{miner,cluster,propose,apply,
   runner}.py`, `db/curation.sql`, run by `cq-worker`): nightly, per tenant (staggered 02:00–05:00
   UTC), chat turns + call transcripts are mined → clustered → turned into KB **add / update /
@@ -983,6 +1002,13 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   automatic numbering is not in the extracted text, so a DOCX is chunked by paragraphs; the
   restriction check counts words, so a rewrite that says "must not" as "is forbidden" in another
   wording can fail an AI import that was correct (the uploader can import without AI).
+- **2026-12-02 — bulk analysis, at the provider's batch price.** The owner asked for bulk
+  sending of audio for every analysis ("as I know when we send bulk it costs less"). Only the
+  partner API's `/v1/analyses/batch` existed, live and full price. Decided (all four
+  recommendations): workspace page + partner API, Economy (batch, 50 % off the AI text, within
+  24 h) and Now, the customer's bill follows our cost with the usual markup, the same units per
+  check. Built as §3 describes. **Not done:** batch mode for OpenAI / Gemini; the voice half of
+  tone in bulk; no run has gone through a real Anthropic batch yet (tests use a fake provider).
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.
