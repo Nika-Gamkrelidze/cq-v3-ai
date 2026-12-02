@@ -76,9 +76,11 @@ key (`X-API-Key`):
 | `GET /bulk` | the workspace's runs with counts. |
 | `GET /bulk/{id}` | the run, every file (`job_id` = its recording) and each check's state (`running \| done \| error \| skipped`), plus `ai_requests` (queued / in a batch / answered) for an Economy run. |
 
-Another workspace's run is a 404 everywhere. Results are read where they always are: the
-recording (`GET /v1/jobs/{job_id}` on the partner API, History in the workspace), its summary and
-its CRM draft.
+Another workspace's run is a 404 everywhere. Results are read where they always are, with the
+same key: the recording (`GET /recordings/{job_id}` — transcript, `kb_check`, `semantic`,
+`scoring`; History in the workspace), its summary (`GET /summaries/{summary_id}`, id in the item's
+`checks.summary.summary_id`) and its CRM draft (`GET /recordings/{job_id}/crm`, id in
+`checks.crm.crm_result_id`).
 
 ## Statuses
 

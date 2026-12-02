@@ -162,8 +162,14 @@ curl -s $BASE/v1/bulk/$RUN -H "X-API-Key: $KEY"
 
 - One file per `POST …/files` (≤ 100 MB, ≤ 200 per run); each file pays its units when added
   (one for the call, one per check). `POST …/cancel` stops files not yet started.
-- Read the results by each item's `job_id`: `GET /v1/jobs/{job_id}` (fact-check, sentiment,
-  score). Summaries and CRM drafts are in the workspace.
+- Read the results with the same key, from each item of `GET /v1/bulk/{id}`:
+  - `GET /recordings/{job_id}` — transcript, timeline, fact-check (`kb_check`), sentiment of the
+    words (`semantic`), score (`scoring`). (`GET /v1/jobs/{job_id}` has all but `semantic`.)
+  - `GET /summaries/{summary_id}` — the summary; the id is in the item's `checks.summary.summary_id`.
+  - `GET /recordings/{job_id}/crm` — the CRM form draft(s); the newest id is in
+    `checks.crm.crm_result_id`.
+- A check is `done`, `error` (with `error`) or `skipped` (e.g. no knowledge base yet). A file is
+  `done` when every check has finished, even if one of them failed.
 
 ---
 
