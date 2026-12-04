@@ -51,6 +51,9 @@ SETTINGS_DEFAULTS: dict = {
     "commitment_policy": "handoff",
     # Hosts whose links may reach the customer (and their subdomains). Every other URL is removed.
     "allowed_url_hosts": [],
+    # True: every http(s) link the engine writes reaches the customer, whatever its host (the
+    # insurer vouches for its own agent's links). `allowed_url_hosts` is then not consulted.
+    "allow_all_links": False,
     # Phrases in a Briano reply that mean "a person should take over" (Briano has no hand-over
     # field). Case-insensitive substring match.
     "handoff_phrases": [],
@@ -192,6 +195,10 @@ def validate_settings(settings) -> dict:
             out[key] = policy
         elif key == "allowed_url_hosts":
             out[key] = _str_list(value, f, item=lambda h: _host(h, f))
+        elif key == "allow_all_links":
+            if not isinstance(value, bool):
+                raise ValueError(f"{f} must be true or false")
+            out[key] = value
         elif key in ("handoff_phrases", "handoff_tools"):
             out[key] = _str_list(value, f)
         elif key == "search_type":
@@ -270,6 +277,17 @@ async def describe(client_id: str) -> dict:
 
 def is_complete(row) -> bool:
     return bool(row and row["base_url"] and row["ws_base_url"] and row["token_enc"])
+
+
+async def engine_state(client_id: str) -> dict:
+    """`{"engine": "cq" | "briano", "enabled": bool}` — which engine is chosen for this
+    workspace and whether it answers customers. No URL, provider or token: the BOT tab of every
+    reader (owners included) uses it to fold away settings the chosen engine does not use."""
+    row = await _row(client_id)
+    if row is None:
+        return {"engine": ENGINE_CQ, "enabled": False}
+    return {"engine": row["engine"],
+            "enabled": bool(row["enabled"] and row["engine"] != ENGINE_CQ and is_complete(row))}
 
 
 async def answers_elsewhere(client_id: str) -> bool:

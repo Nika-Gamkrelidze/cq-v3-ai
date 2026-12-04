@@ -21,7 +21,7 @@ import { toast } from '@/components/ui/Toast';
 import { ApiError, apiGet } from '@/lib/session';
 import { builtinCopyOf, checkScope, mergeScope, scopeFormFrom, type ScopeForm } from '../console/logic';
 import { failMessage, SCOPE, useWs } from './ctx';
-import { EngineCard } from './EngineCard';
+import { EngineCard, type EngineState } from './EngineCard';
 
 const LANGS = ['en', 'ka', 'ru'] as const;
 type Lang = typeof LANGS[number];
@@ -59,6 +59,8 @@ interface BotConfig {
   version?: number | null;
   is_default?: boolean;
   killed?: boolean;
+  /** Which engine writes the public replies (GET only): CQ's own settings fold away for Briano. */
+  answer_engine?: EngineState;
 }
 
 type Trio = Record<Lang, string>;
@@ -94,12 +96,18 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
   const [handoff, setHandoff] = useState(true);
   const [chatModel, setChatModel] = useState('');
 
+  const [engineState, setEngineState] = useState<EngineState | null>(null);
+  // Briano chosen in the Answer engine card: CQ's own answer settings fold away (they still
+  // exist and come back as they were when CQ answers again). `engineLive` = Briano answers now.
+  const brianoChosen = engineState?.engine === 'briano';
+  const engineLive = brianoChosen && !!engineState?.enabled;
   const [needPublic, setNeedPublic] = useState(false);
   const [msg, setMsg] = useState<{ text: string; kind: '' | 'ok' | 'err' }>({ text: '', kind: '' });
   const [saving, setSaving] = useState(false);
 
   const fill = useCallback((c: BotConfig) => {
     setCfg(c);
+    if (c.answer_engine && typeof c.answer_engine === 'object') setEngineState(c.answer_engine);
     const s = (c.settings && typeof c.settings === 'object') ? c.settings : {};
     const g = (c.greeting && typeof c.greeting === 'object') ? c.greeting : {};
     const rf = (c.refusal_copy && typeof c.refusal_copy === 'object') ? c.refusal_copy : {};
@@ -173,7 +181,7 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
     });
     // A public bot with no refusal copy in a language it answers in would improvise the most
     // frequently-read sentence in the product. Block it here rather than discover it live.
-    if (autopilot) {
+    if (autopilot && !engineLive) {
       const missing = langs.find(l => !refusalOut[l]);
       if (missing) {
         setMsg({ text: t('bot.refusal.missing', { lang: t('bot.lang.' + missing) }), kind: 'err' });
@@ -268,6 +276,169 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
     </div>
   );
 
+  // The tab's blocks, composed below in two layouts: CQ answers (everything, as always), or
+  // Briano is chosen (what CQ still applies to Briano's replies, then CQ's own settings folded).
+  // Who writes the public replies: CQ, or another engine (Briano). Operator only — it holds a
+  // third party's token and the routes are superadmin-only.
+  const engineCard = ws.operator ? <EngineCard onEngine={setEngineState} /> : null;
+
+  // Autopilot: the one switch that points a model at the public internet.
+  const autopilotCard = (
+    <div className="card">
+      <label className="inline" style={{ gap: 8 }}>
+        <input
+          type="checkbox" style={{ width: 'auto' }} checked={autopilot} disabled={readonly}
+          onChange={e => { setNeedPublic(false); setAutopilot(e.target.checked); }}
+        />
+        <span>{t('bot.autopilot')}</span><Tip text={t('bot.autopilot.hint')} />
+      </label>
+      {killed ? <div className="msg err">{t('bot.killed.note')}</div> : null}
+      {needPublic ? (
+        <div className="msg err">
+          <b>{t('bot.needpublic.title')}</b>
+          <div style={{ marginTop: 6 }}>{t('bot.needpublic.body')}</div>
+          <div className="actions">
+            <button type="button" className="ghost" onClick={() => ws.showTab('kb')}>
+              {t('bot.needpublic.link')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const personaField = (
+    <>
+      <label htmlFor="b_persona">{t('bot.persona')}</label>
+      <textarea
+        id="b_persona" placeholder={t('bot.persona.ph')} style={{ minHeight: 90 }}
+        value={persona} disabled={readonly} onChange={e => setPersona(e.target.value)}
+      />
+    </>
+  );
+
+  const languagesField = (
+    <>
+      <h4>{t('bot.languages')}</h4>
+      <div className="inline" style={{ gap: 18 }}>
+        {LANGS.map(l => (
+          <label className="inline" style={{ gap: 6 }} key={l}>
+            <input
+              type="checkbox" style={{ width: 'auto' }} disabled={readonly}
+              checked={langs.includes(l)}
+              onChange={e => setLangs(prev => (e.target.checked
+                ? [...prev.filter(x => x !== l), l]
+                : prev.filter(x => x !== l)))}
+            />
+            <span>{t('bot.lang.' + l)}</span>
+          </label>
+        ))}
+      </div>
+    </>
+  );
+
+  const escalationField = (
+    <>
+      <h3><span>{t('bot.escalation')}</span><Tip text={t('bot.escalation.hint')} /></h3>
+      <input
+        id="b_escalation" placeholder={t('bot.escalation.ph')} value={escalation}
+        disabled={readonly} onChange={e => setEscalation(e.target.value)}
+      />
+    </>
+  );
+
+  const maxCharsField = numField('b_maxchars', 'bot.maxchars', maxChars, setMaxChars, { min: 1 });
+
+  const retrievalFields = (withMax: boolean) => (
+    <>
+      <h4>{t('bot.retrieval')}</h4>
+      <div className="row">
+        {numField('b_minscore', 'bot.minscore', minScore, setMinScore, { step: 0.01, min: 0, max: 1 })}
+        {numField('b_minhits', 'bot.minhits', minHits, setMinHits, { min: 0 })}
+        {numField('b_topk', 'bot.topk', topK, setTopK, { min: 1 })}
+        {numField('b_sugg', 'bot.suggestions', sugg, setSugg, { min: 1 })}
+        {withMax ? maxCharsField : null}
+      </div>
+    </>
+  );
+
+  const capsFields = (
+    <>
+      <h4>{t('bot.caps')}</h4>
+      <div className="row">
+        {numField('b_cap_tenant', 'bot.cap.tenant', capTenant, setCapTenant, { min: 0 })}
+        {numField('b_cap_enduser', 'bot.cap.enduser', capEnduser, setCapEnduser, { min: 0 })}
+        {numField('b_cap_answer_tenant', 'bot.cap.answer_tenant', capAnsTenant, setCapAnsTenant, { min: 0 })}
+        {numField('b_cap_answer_enduser', 'bot.cap.answer_enduser', capAnsEnduser, setCapAnsEnduser, { min: 0 })}
+      </div>
+      <div className="hint">{t('bot.cap.hint')}</div>
+    </>
+  );
+
+  const policyFields = (
+    <>
+      <AnswerPolicyField form={botScope} update={setBotScope} t={t} readonly={readonly} idPrefix="b" />
+      <BusinessScopeField form={botScope} update={setBotScope} t={t} readonly={readonly} idPrefix="b" />
+    </>
+  );
+
+  // The bot's model is billed to our key, so only the operator sees and sets it.
+  const chatModelField = ws.operator ? (
+    <>
+      <label htmlFor="b_chat_model" style={{ marginTop: 14 }}>
+        <span>{t('bot.chatmodel')}</span> <Tip text={t('bot.chatmodel.tenant.hint')} />
+      </label>
+      <input
+        id="b_chat_model" value={chatModel} spellCheck={false} autoComplete="off"
+        placeholder={cfg?.chat_model_inherited || ''}
+        onChange={e => setChatModel(e.target.value)}
+      />
+    </>
+  ) : null;
+
+  const handoffField = (
+    <label className="inline" style={{ gap: 8, marginTop: 14 }}>
+      <input
+        type="checkbox" style={{ width: 'auto' }} checked={handoff} disabled={readonly}
+        onChange={e => setHandoff(e.target.checked)}
+      />
+      <span>{t('bot.handoff')}</span><Tip text={t('bot.handoff.hint')} />
+    </label>
+  );
+
+  // The disclosure line is appended by code after generation, so it is the one piece of bot copy
+  // a customer cannot talk the model out of. Empty text means the built-in wording; "off" is for
+  // channels whose own interface already says "bot".
+  const disclosureCard = (
+    <div className="card">
+      <h3><span>{t('bot.disclosure')}</span><Tip text={t('bot.disclosure.hint')} /></h3>
+      <label htmlFor="b_disclosure_mode">{t('bot.disclosure.mode')}</label>
+      <Select
+        id="b_disclosure_mode" value={discMode} onChange={setDiscMode} disabled={readonly}
+        ariaLabel={t('bot.disclosure.mode')}
+        options={DISCLOSURE_MODES.map(m => ({ value: m, label: t('bot.disclosure.' + m) }))}
+      />
+      <div style={{ marginTop: 14 }}>{trio('b_disc', disc, setDisc, builtin.disclosure)}</div>
+      <div className="hint">{t('bot.disclosure.text')}</div>
+    </div>
+  );
+
+  const saveCard = (
+    <div className="card">
+      {/* Members see what the bot is doing without a Save button that would only 403 — the
+          server's `may_configure_workspace` is the policy, this stops the UI promising more. */}
+      {readonly ? null : (
+        <div className="actions">
+          <button type="button" className="primary" disabled={saving} onClick={() => void save()}>
+            {saving ? <span className="spinner" /> : t('bot.save')}
+          </button>
+        </div>
+      )}
+      <div className={`msg${msg.kind ? ' ' + msg.kind : ''}`} aria-live="polite">{msg.text}</div>
+      <div className="hint">{cfg?.version ? `${t('bot.version')} ${cfg.version}` : ''}</div>
+    </div>
+  );
+
   return (
     <>
       <div className="card">
@@ -284,56 +455,56 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
         {cfg?.is_default === true ? <div className="msg">{t('bot.isdefault')}</div> : null}
       </div>
 
-      {cfg ? (
+      {cfg ? (brianoChosen ? (
         <>
-          {/* Who writes the public replies: CQ, or another engine (Briano). Operator only —
-              it holds a third party's token and the routes are superadmin-only. */}
-          {ws.operator ? <EngineCard /> : null}
-
-          {/* Autopilot: the one switch that points a model at the public internet. */}
+          {engineCard}
           <div className="card">
-            <label className="inline" style={{ gap: 8 }}>
-              <input
-                type="checkbox" style={{ width: 'auto' }} checked={autopilot} disabled={readonly}
-                onChange={e => { setNeedPublic(false); setAutopilot(e.target.checked); }}
-              />
-              <span>{t('bot.autopilot')}</span><Tip text={t('bot.autopilot.hint')} />
-            </label>
-            {killed ? <div className="msg err">{t('bot.killed.note')}</div> : null}
-            {needPublic ? (
-              <div className="msg err">
-                <b>{t('bot.needpublic.title')}</b>
-                <div style={{ marginTop: 6 }}>{t('bot.needpublic.body')}</div>
-                <div className="actions">
-                  <button type="button" className="ghost" onClick={() => ws.showTab('kb')}>
-                    {t('bot.needpublic.link')}
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="card">
-            <label htmlFor="b_persona">{t('bot.persona')}</label>
-            <textarea
-              id="b_persona" placeholder={t('bot.persona.ph')} style={{ minHeight: 90 }}
-              value={persona} disabled={readonly} onChange={e => setPersona(e.target.value)}
-            />
-            <h4>{t('bot.languages')}</h4>
-            <div className="inline" style={{ gap: 18 }}>
-              {LANGS.map(l => (
-                <label className="inline" style={{ gap: 6 }} key={l}>
-                  <input
-                    type="checkbox" style={{ width: 'auto' }} disabled={readonly}
-                    checked={langs.includes(l)}
-                    onChange={e => setLangs(prev => (e.target.checked
-                      ? [...prev.filter(x => x !== l), l]
-                      : prev.filter(x => x !== l)))}
-                  />
-                  <span>{t('bot.lang.' + l)}</span>
-                </label>
-              ))}
+            <div className="hint" style={{ marginTop: 0 }}>
+              {t(engineLive ? 'bot.engine.note' : 'bot.engine.note.off')}
             </div>
+          </div>
+          {autopilotCard}
+          <div className="card">
+            <h3><span>{t('bot.greeting')}</span><Tip text={t('bot.greeting.engine.hint')} /></h3>
+            {trio('b_greet', greet, setGreet)}
+            {languagesField}
+          </div>
+          <div className="card">
+            <h3>{t('bot.engine.applies')}</h3>
+            {escalationField}
+            <div className="row">
+              {maxCharsField}
+            </div>
+            {capsFields}
+            {chatModelField}
+            {handoffField}
+          </div>
+          {disclosureCard}
+          {/* CQ's own answer settings: not read for customer replies while Briano answers, kept
+              (and saved unchanged) for the day the workspace goes back to CQ. */}
+          <details className="card">
+            <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{t('bot.engine.cqonly')}</summary>
+            <div className="hint">{t('bot.engine.cqonly.hint')}</div>
+            <div style={{ marginTop: 12 }}>{personaField}</div>
+            <h3 style={{ marginTop: 18 }}><span>{t('bot.refusal')}</span><Tip text={t('bot.refusal.hint')} /></h3>
+            {trio('b_ref', refusal, setRefusal, builtin.refusal)}
+            {retrievalFields(false)}
+            <div style={{ marginTop: 14 }}>{policyFields}</div>
+            <OpeningHoursCard form={botScope} update={setBotScope} t={t} readonly={readonly} idPrefix="b" />
+            <OffTopicCard
+              form={botScope} update={setBotScope} t={t} readonly={readonly} idPrefix="b" builtin={builtin}
+            />
+          </details>
+          {saveCard}
+        </>
+      ) : (
+        <>
+          {engineCard}
+          {autopilotCard}
+
+          <div className="card">
+            {personaField}
+            {languagesField}
           </div>
 
           {/* Greeting + refusal side by side in all three languages: this is the copy a real
@@ -348,54 +519,17 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
           </div>
 
           <div className="card">
-            <h3><span>{t('bot.escalation')}</span><Tip text={t('bot.escalation.hint')} /></h3>
-            <input
-              id="b_escalation" placeholder={t('bot.escalation.ph')} value={escalation}
-              disabled={readonly} onChange={e => setEscalation(e.target.value)}
-            />
-            <h4>{t('bot.retrieval')}</h4>
-            <div className="row">
-              {numField('b_minscore', 'bot.minscore', minScore, setMinScore, { step: 0.01, min: 0, max: 1 })}
-              {numField('b_minhits', 'bot.minhits', minHits, setMinHits, { min: 0 })}
-              {numField('b_topk', 'bot.topk', topK, setTopK, { min: 1 })}
-              {numField('b_sugg', 'bot.suggestions', sugg, setSugg, { min: 1 })}
-              {numField('b_maxchars', 'bot.maxchars', maxChars, setMaxChars, { min: 1 })}
-            </div>
-            <h4>{t('bot.caps')}</h4>
-            <div className="row">
-              {numField('b_cap_tenant', 'bot.cap.tenant', capTenant, setCapTenant, { min: 0 })}
-              {numField('b_cap_enduser', 'bot.cap.enduser', capEnduser, setCapEnduser, { min: 0 })}
-              {numField('b_cap_answer_tenant', 'bot.cap.answer_tenant', capAnsTenant, setCapAnsTenant, { min: 0 })}
-              {numField('b_cap_answer_enduser', 'bot.cap.answer_enduser', capAnsEnduser, setCapAnsEnduser, { min: 0 })}
-            </div>
-            <div className="hint">{t('bot.cap.hint')}</div>
+            {escalationField}
+            {retrievalFields(true)}
+            {capsFields}
           </div>
 
           {/* How far beyond the shared documents the bot may go, and the description it uses to
               tell a related question from an unrelated one. Documents-only by default. */}
           <div className="card">
-            <AnswerPolicyField form={botScope} update={setBotScope} t={t} readonly={readonly} idPrefix="b" />
-            <BusinessScopeField form={botScope} update={setBotScope} t={t} readonly={readonly} idPrefix="b" />
-            {/* The bot's model is billed to our key, so only the operator sees and sets it. */}
-            {ws.operator ? (
-              <>
-                <label htmlFor="b_chat_model" style={{ marginTop: 14 }}>
-                  <span>{t('bot.chatmodel')}</span> <Tip text={t('bot.chatmodel.tenant.hint')} />
-                </label>
-                <input
-                  id="b_chat_model" value={chatModel} spellCheck={false} autoComplete="off"
-                  placeholder={cfg?.chat_model_inherited || ''}
-                  onChange={e => setChatModel(e.target.value)}
-                />
-              </>
-            ) : null}
-            <label className="inline" style={{ gap: 8, marginTop: 14 }}>
-              <input
-                type="checkbox" style={{ width: 'auto' }} checked={handoff} disabled={readonly}
-                onChange={e => setHandoff(e.target.checked)}
-              />
-              <span>{t('bot.handoff')}</span><Tip text={t('bot.handoff.hint')} />
-            </label>
+            {policyFields}
+            {chatModelField}
+            {handoffField}
           </div>
 
           <OpeningHoursCard form={botScope} update={setBotScope} t={t} readonly={readonly} idPrefix="b" />
@@ -403,37 +537,10 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
             form={botScope} update={setBotScope} t={t} readonly={readonly} idPrefix="b" builtin={builtin}
           />
 
-          {/* The disclosure line is appended by code after generation, so it is the one piece of
-              bot copy a customer cannot talk the model out of. Empty text means the built-in
-              wording; "off" is for channels whose own interface already says "bot". */}
-          <div className="card">
-            <h3><span>{t('bot.disclosure')}</span><Tip text={t('bot.disclosure.hint')} /></h3>
-            <label htmlFor="b_disclosure_mode">{t('bot.disclosure.mode')}</label>
-            <Select
-              id="b_disclosure_mode" value={discMode} onChange={setDiscMode} disabled={readonly}
-              ariaLabel={t('bot.disclosure.mode')}
-              options={DISCLOSURE_MODES.map(m => ({ value: m, label: t('bot.disclosure.' + m) }))}
-            />
-            <div style={{ marginTop: 14 }}>{trio('b_disc', disc, setDisc, builtin.disclosure)}</div>
-            <div className="hint">{t('bot.disclosure.text')}</div>
-          </div>
-
-          <div className="card">
-            {/* Members see what the bot is doing without a Save button that would only 403 —
-                the server's `may_configure_workspace` is the policy, this stops the UI
-                promising more. */}
-            {readonly ? null : (
-              <div className="actions">
-                <button type="button" className="primary" disabled={saving} onClick={() => void save()}>
-                  {saving ? <span className="spinner" /> : t('bot.save')}
-                </button>
-              </div>
-            )}
-            <div className={`msg${msg.kind ? ' ' + msg.kind : ''}`} aria-live="polite">{msg.text}</div>
-            <div className="hint">{cfg.version ? `${t('bot.version')} ${cfg.version}` : ''}</div>
-          </div>
+          {disclosureCard}
+          {saveCard}
         </>
-      ) : null}
+      )) : null}
     </>
   );
 }

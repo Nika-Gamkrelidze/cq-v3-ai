@@ -258,3 +258,61 @@ def test_deleting_the_engine_returns_the_workspace_to_cq(api, ws):
 def test_an_unknown_workspace_is_a_404(api):
     r = api.get(f"/admin/chat/{uuid.uuid4()}/engine", headers=ADMIN)
     assert r.status_code == 404 and r.json()["code"] == "tenant_not_found"
+
+
+# --------------------------------------------------------------------------- #
+# The BOT tab's test chat and the engine state on the tab's own config read
+def test_the_test_chat_is_superadmin_only(api, ws):
+    tid = ws["client_id"]
+    assert api.post(f"/admin/chat/{tid}/engine/try", json={"text": "hi"}).status_code == 401
+    hdr = {"X-CQ-Key": ws["key"], "X-CQ-Tenant": ws["slug"]}
+    assert api.post(f"/admin/chat/{tid}/engine/try", headers=hdr,
+                    json={"text": "hi"}).status_code == 401
+    r = api.post(f"/admin/chat/{uuid.uuid4()}/engine/try", headers=ADMIN, json={"text": "hi"})
+    assert r.status_code == 404
+
+
+def test_the_test_chat_works_before_briano_is_switched_on_and_stores_nothing(api, ws, fake):
+    tid = ws["client_id"]
+    api.put(f"/admin/chat/{tid}/engine", headers=ADMIN, json=_engine_body(enabled=False))
+
+    def _counts(c):
+        return c.fetchrow(
+            "SELECT (SELECT count(*) FROM chat_conversations WHERE client_id = $1) AS conv, "
+            "(SELECT count(*) FROM llm_usage WHERE client_id = $1) AS usage", uuid.UUID(tid))
+
+    before = sql(_counts)
+    r = api.post(f"/admin/chat/{tid}/engine/try", headers=ADMIN,
+                 json={"text": "is my trip insured?"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["reply"].startswith("Briano says: your trip is insured abroad.")
+    assert body["thread_id"] == "thr_1" and fake.asks == [("thr_1", "is my trip insured?")]
+    assert body["live"]["engine_enabled"] is False and body["live"]["killed"] is False
+    assert TOKEN not in r.text
+    nxt = api.post(f"/admin/chat/{tid}/engine/try", headers=ADMIN,
+                   json={"text": "and skiing?", "thread_id": body["thread_id"],
+                         "replied_before": True})
+    assert nxt.status_code == 200 and fake.threads == 1
+    after = sql(_counts)
+    assert (after["conv"], after["usage"]) == (before["conv"], before["usage"])
+
+
+def test_the_test_chat_refuses_a_thread_id_that_is_not_an_id(api, ws, fake):
+    tid = ws["client_id"]
+    r = api.post(f"/admin/chat/{tid}/engine/try", headers=ADMIN,
+                 json={"text": "hi", "thread_id": "../../etc?x=1"})
+    assert r.status_code == 422
+
+
+def test_the_bot_tab_config_says_which_engine_answers(api, ws):
+    tid = ws["client_id"]
+    tenant = {"X-API-Key": "tk-" + ws["slug"]}
+    api.put(f"/admin/chat/{tid}/engine", headers=ADMIN, json=_engine_body(enabled=False))
+    off = api.get("/chat/config", headers=tenant)
+    assert off.status_code == 200, off.text
+    assert off.json()["answer_engine"] == {"engine": "briano", "enabled": False}
+    api.put(f"/admin/chat/{tid}/engine", headers=ADMIN, json=_engine_body())
+    on = api.get("/chat/config", headers=tenant).json()
+    assert on["answer_engine"] == {"engine": "briano", "enabled": True}
+    assert TOKEN not in json.dumps(on) and "briano.test" not in json.dumps(on)

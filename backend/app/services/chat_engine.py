@@ -271,8 +271,13 @@ _URL_RE = re.compile(r"https?://[^\s<>()\[\]]+|www\.[^\s<>()\[\]]+", re.IGNORECA
 _TRAILING = ".,;:!?)]}'\""
 
 
-def _allowed(url: str, hosts: list[str]) -> bool:
-    if not hosts:
+def _allowed(url: str, hosts: list[str], any_host: bool = False) -> bool:
+    """True when `url` may reach the customer: a plain http(s) address with no credentials, on
+    one of `hosts` (or a subdomain) — or on any real host when `any_host`. A javascript:, data:
+    or mailto: target never passes, whatever the setting."""
+    if not hosts and not any_host:
+        return False
+    if any_host and not re.match(r"(?i)(?:https?://|www\.)", url):
         return False
     candidate = url if re.match(r"(?i)https?://", url) else f"https://{url}"
     try:
@@ -284,18 +289,21 @@ def _allowed(url: str, hosts: list[str]) -> bool:
     host = (parts.hostname or "").lower().rstrip(".")
     if host.startswith("www."):
         host = host[4:]
+    if any_host:
+        return "." in host
     return any(host == h or host.endswith("." + h) for h in hosts)
 
 
-def _links(text: str, hosts: list[str]) -> str:
+def _links(text: str, hosts: list[str], any_host: bool = False) -> str:
     """Markdown images removed; markdown links unwrapped to their anchor, with the URL kept in
     brackets only for an allowed host; bare URLs kept only for an allowed host. With no host
-    listed this is CQ's own rule for a reply written without passages: every URL goes."""
+    listed (and `any_host` off) this is CQ's own rule for a reply written without passages:
+    every URL goes."""
     out = _MD_IMAGE_RE.sub("", text)
 
     def _md(m: re.Match) -> str:
         anchor, url = m.group(1).strip(), m.group(2).strip()
-        if url and _allowed(url, hosts):
+        if url and _allowed(url, hosts, any_host):
             return f"{anchor} ({url})" if anchor and anchor != url else url
         return anchor
 
@@ -305,18 +313,19 @@ def _links(text: str, hosts: list[str]) -> str:
         raw = m.group(0)
         url = raw.rstrip(_TRAILING)
         tail = raw[len(url):]
-        return (url if _allowed(url, hosts) else "") + tail
+        return (url if _allowed(url, hosts, any_host) else "") + tail
 
     out = _URL_RE.sub(_bare, out)
     out = re.sub(r"\(\s*\)", "", out)
     return re.sub(r"[ \t]{2,}", " ", out).strip()
 
 
-def clean_reply(text: str, *, allowed_hosts: list[str], max_chars: int) -> str:
+def clean_reply(text: str, *, allowed_hosts: list[str], max_chars: int,
+                allow_all_links: bool = False) -> str:
     """The engine's text, made fit for a customer channel the way CQ's own answers are:
-    links per the allowlist, length enforced, and any `[n]` marker removed (there is no CQ
-    passage for it to cite)."""
-    text = _links(text or "", list(allowed_hosts or []))
+    links per the allowlist (or every http(s) link with `allow_all_links`), length enforced,
+    and any `[n]` marker removed (there is no CQ passage for it to cite)."""
+    text = _links(text or "", list(allowed_hosts or []), bool(allow_all_links))
     text = chat_safety.enforce_length(text, max_chars)
     text, _ = chat_safety.resolve_citations(text, [])
     return text.strip()
@@ -354,3 +363,83 @@ def handoff_signal(text: str, tool_calls, settings: dict) -> str | None:
     if wanted and wanted.intersection(_tool_names(tool_calls)):
         return "tool"
     return None
+
+
+@dataclass
+class ReplyVerdict:
+    """What CQ does with one engine reply: the text that goes out (before the disclosure line),
+    whether it counts as answered, and the hand-over reason (None = the bot keeps the chat)."""
+    text: str
+    answered: bool
+    hand_reason: str | None
+    empty: bool = False
+
+
+def reply_checks(raw: str, tool_calls, settings: dict, *, max_chars: int,
+                 notice: str) -> ReplyVerdict:
+    """CQ's checks on an engine reply — links, length, hand-over phrases/tools, commitments under
+    the workspace's `commitment_policy` (an assurance hands off under every policy). The ONE
+    place the rule lives: the public bot (`chat._engine_answer`) and the operator's test chat
+    (`chat.preview_engine`) both call it, so the test shows what a customer would get."""
+    text = clean_reply(raw, allowed_hosts=settings.get("allowed_url_hosts"),
+                       max_chars=max_chars,
+                       allow_all_links=bool(settings.get("allow_all_links")))
+    if not text:
+        return ReplyVerdict(notice, False, "engine_empty", empty=True)
+    hand_reason = None
+    answered = True
+    signal = handoff_signal(text, tool_calls, settings)
+    if signal:
+        hand_reason = f"engine_handoff:{signal}"
+    labels = commitment_labels(text)
+    policy = str(settings.get("commitment_policy") or "handoff")
+    flagged = ([lb for lb in labels if lb in chat_safety.NEVER_FROM_KB]
+               if policy == "allow" else labels)
+    if flagged:
+        hand_reason = hand_reason or f"commitment:{flagged[0]}"
+        if policy == "withhold":
+            text, answered = notice, False
+    return ReplyVerdict(text, answered, hand_reason)
+
+
+# --- the operator's test chat (no customer, no stored conversation) --------------------------------
+async def try_answer(engine: dict, *, thread_id: str | None, text: str,
+                     locale: str | None) -> tuple[EngineResult, str | None]:
+    """One message to the engine for the BOT tab's test chat, with the same clock and thread
+    rules as `answer` — but the thread lives in the operator's browser (returned, sent back),
+    nothing is written to the conversation tables and no usage row is recorded. Never raises.
+    Returns (result, thread_id to send with the next message)."""
+    started = time.monotonic()
+    settings = engine.get("settings") or {}
+    deadline = started + float(settings.get("timeout_s") or 35)
+    if engine.get("error") or engine.get("name") != chat_engine_store.ENGINE_BRIANO:
+        return EngineResult(False, code=CONFIG, message=f"engine configuration: "
+                            f"{engine.get('error') or 'unknown'}"), thread_id
+    client = client_factory(engine)
+    token = str(engine.get("token") or "")
+    loc = path_locale(settings, locale)
+    new = False
+    try:
+        if not thread_id:
+            thread_id = await client.create_thread(loc, timeout=deadline - time.monotonic())
+            new = True
+        try:
+            got = await client.ask(loc, thread_id, text, deadline=deadline)
+        except briano.BrianoError as exc:
+            if exc.code != briano.THREAD_GONE or new:
+                raise
+            thread_id = await client.create_thread(loc, timeout=deadline - time.monotonic())
+            new = True
+            got = await client.ask(loc, thread_id, text, deadline=deadline)
+        result = EngineResult(True, text=got.text, tool_calls=got.tool_calls, via=got.via,
+                              new_thread=new)
+    except briano.BrianoError as exc:
+        result = EngineResult(False, code=exc.code, message=briano.redact(str(exc), token))
+        if exc.code not in _NOT_POSTED:
+            thread_id = None     # an answer may still be in flight: start clean next time
+    except Exception as exc:  # noqa: BLE001 — a failed test is a result, not a 500
+        result = EngineResult(False, code=ERROR, message=briano.redact(
+            f"{type(exc).__name__}: {exc}", token)[:briano.MAX_DETAIL_CHARS])
+        thread_id = None
+    result.latency_ms = int((time.monotonic() - started) * 1000)
+    return result, thread_id

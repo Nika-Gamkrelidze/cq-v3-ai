@@ -73,7 +73,11 @@ async def get_config(principal: Principal = Depends(_bot_reader)):
     returns; this route adds one key and computes nothing of its own.
     """
     cfg = await chat_store.get_chat_config(principal.client_id)
-    return await _with_killed(cfg, principal.client_id)
+    out = await _with_killed(cfg, principal.client_id)
+    # Which engine writes the public replies — the tab folds away CQ's own answer settings while
+    # another engine (Briano) is chosen. Name and on/off only: no URL, provider or token.
+    out["answer_engine"] = await chat_engine_store.engine_state(principal.client_id)
+    return out
 
 
 @router.put("/chat/config")

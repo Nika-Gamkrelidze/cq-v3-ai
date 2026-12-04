@@ -18,6 +18,7 @@ import { Tip } from '@/components/ui/Tip';
 import { toast } from '@/components/ui/Toast';
 import { apiGet, apiMessage, apiSend } from '@/lib/session';
 import { useWs } from './ctx';
+import { EngineTry } from './EngineTry';
 
 const ADMIN = { scope: 'admin' } as const;
 const POLICIES = ['handoff', 'withhold', 'allow'] as const;
@@ -29,6 +30,7 @@ interface EngineSettings {
   locale_map?: Record<string, string>;
   commitment_policy?: string;
   allowed_url_hosts?: string[];
+  allow_all_links?: boolean;
   handoff_phrases?: string[];
   handoff_tools?: string[];
   [k: string]: unknown;
@@ -50,7 +52,10 @@ interface TestResult {
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter(x => typeof x === 'string') : []);
 
-export function EngineCard() {
+/** Which engine is saved and whether it answers — the BOT tab folds CQ's own settings by it. */
+export interface EngineState { engine: string; enabled: boolean }
+
+export function EngineCard({ onEngine }: { onEngine?: (s: EngineState) => void } = {}) {
   const ws = useWs();
   const { t, tid } = ws;
   const tidRef = useRef(tid);
@@ -72,6 +77,7 @@ export function EngineCard() {
   const [localeMap, setLocaleMap] = useState<Record<string, string>>({ en: '', ka: '', ru: '' });
   const [policy, setPolicy] = useState<string>('handoff');
   const [hosts, setHosts] = useState('');
+  const [allLinks, setAllLinks] = useState(false);
   const [phrases, setPhrases] = useState('');
   const [tools, setTools] = useState('');
   const [busy, setBusy] = useState<'' | 'save' | 'test' | 'remove'>('');
@@ -94,9 +100,11 @@ export function EngineCard() {
     setPolicy(POLICIES.includes(s.commitment_policy as typeof POLICIES[number])
       ? (s.commitment_policy as string) : 'handoff');
     setHosts(list(s.allowed_url_hosts).join(', '));
+    setAllLinks(s.allow_all_links === true);
     setPhrases(list(s.handoff_phrases).join('\n'));
     setTools(list(s.handoff_tools).join(', '));
-  }, []);
+    onEngine?.({ engine: e.engine || 'cq', enabled: !!e.enabled && (e.engine || 'cq') !== 'cq' });
+  }, [onEngine]);
 
   const load = useCallback(async () => {
     if (!tid) return;
@@ -136,6 +144,7 @@ export function EngineCard() {
         locale_map: map,
         commitment_policy: policy,
         allowed_url_hosts: split(hosts, /[,\s]+/),
+        allow_all_links: allLinks,
         handoff_phrases: split(phrases, /\n+/),
         handoff_tools: split(tools, /[,\s]+/),
       },
@@ -257,11 +266,20 @@ export function EngineCard() {
                 id="e_policy" value={policy} onChange={setPolicy} ariaLabel={t('eng.policy')}
                 options={POLICIES.map(p => ({ value: p, label: t('eng.policy.' + p) }))}
               />
-              <label htmlFor="e_hosts" style={{ marginTop: 12 }}>
-                <span>{t('eng.hosts')}</span> <Tip text={t('eng.hosts.hint')} />
+              <label className="inline" style={{ gap: 8, marginTop: 12 }}>
+                <input type="checkbox" style={{ width: 'auto' }} checked={allLinks}
+                       onChange={e => setAllLinks(e.target.checked)} />
+                <span>{t('eng.links_all')}</span><Tip text={t('eng.links_all.hint')} />
               </label>
-              <input id="e_hosts" value={hosts} spellCheck={false} placeholder="insurer.ge"
-                     onChange={e => setHosts(e.target.value)} />
+              {allLinks ? null : (
+                <>
+                  <label htmlFor="e_hosts" style={{ marginTop: 12 }}>
+                    <span>{t('eng.hosts')}</span> <Tip text={t('eng.hosts.hint')} />
+                  </label>
+                  <input id="e_hosts" value={hosts} spellCheck={false} placeholder="insurer.ge"
+                         onChange={e => setHosts(e.target.value)} />
+                </>
+              )}
               <label htmlFor="e_phrases" style={{ marginTop: 12 }}>
                 <span>{t('eng.phrases')}</span> <Tip text={t('eng.phrases.hint')} />
               </label>
@@ -294,6 +312,10 @@ export function EngineCard() {
           </div>
           <div className={`msg${msg.kind ? ' ' + msg.kind : ''}`} aria-live="polite">{msg.text}</div>
           {briano ? <div className="hint">{t('eng.savefirst')}</div> : null}
+          {/* The test chat uses the SAVED settings, so it appears once Briano is saved. */}
+          {view.engine === 'briano' ? (
+            <EngineTry timeoutS={Number(view.settings?.timeout_s) || 35} />
+          ) : null}
         </>
       ) : null}
     </div>

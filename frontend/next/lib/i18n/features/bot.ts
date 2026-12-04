@@ -127,6 +127,12 @@ export const en: Dict = {
   'bot.version': 'Version',
   'bot.loadfail': 'Could not load the bot settings.',
   'bot.unavailable': 'Bot settings are not available on this server yet.',
+  'bot.engine.note': 'Customer replies come from Briano. CQ still applies what is shown below: "talk to a person", reply length, limits, the AI notice and the hand-over summary.',
+  'bot.engine.note.off': 'Briano is chosen, but "Briano answers" is off in the Answer engine card. Until it is on, CQ answers customers with the settings under "CQ\'s own bot settings".',
+  'bot.engine.applies': 'Rules CQ applies to Briano\'s replies',
+  'bot.engine.cqonly': 'CQ\'s own bot settings',
+  'bot.engine.cqonly.hint': 'Not used for customer replies while Briano answers. They are kept for when you switch back to CQ. Operator drafts after a hand-over still use the knowledge-base settings here.',
+  'bot.greeting.engine.hint': 'CQ Chat shows this greeting when a customer opens the chat, before Briano answers anything. Empty: the default bot\'s greeting.',
 };
 
 export const ka: Dict = {
@@ -246,6 +252,12 @@ export const ka: Dict = {
   'bot.version': 'ვერსია',
   'bot.loadfail': 'ბოტის პარამეტრები ვერ ჩაიტვირთა.',
   'bot.unavailable': 'ბოტის პარამეტრები ამ სერვერზე ჯერ ხელმისაწვდომი არ არის.',
+  'bot.engine.note': 'მომხმარებლებს Briano პასუხობს. CQ კვლავ იყენებს ქვემოთ ნაჩვენებს: „ადამიანთან საუბარი“, პასუხის სიგრძე, ლიმიტები, AI-ს შეტყობინება და გადაცემის შეჯამება.',
+  'bot.engine.note.off': 'არჩეულია Briano, მაგრამ „Briano პასუხობს“ გამორთულია პასუხის ძრავის ბარათში. სანამ არ ჩაირთვება, მომხმარებლებს CQ პასუხობს „CQ-ს საკუთარი ბოტის პარამეტრებით“.',
+  'bot.engine.applies': 'წესები, რომლებსაც CQ Briano-ს პასუხებზე იყენებს',
+  'bot.engine.cqonly': 'CQ-ს საკუთარი ბოტის პარამეტრები',
+  'bot.engine.cqonly.hint': 'არ გამოიყენება მომხმარებლის პასუხებისთვის, სანამ Briano პასუხობს. ინახება CQ-ზე დაბრუნებისთვის. ადამიანზე გადაცემის შემდეგ ოპერატორის მონახაზები კვლავ აქაური ცოდნის ბაზის პარამეტრებს იყენებს.',
+  'bot.greeting.engine.hint': 'CQ Chat ამ მისალმებას აჩვენებს, როცა მომხმარებელი ჩატს ხსნის, სანამ Briano რამეს უპასუხებს. ცარიელი: ნაგულისხმევი ბოტის მისალმება.',
 };
 
 export const ru: Dict = {
@@ -365,4 +377,10 @@ export const ru: Dict = {
   'bot.version': 'Версия',
   'bot.loadfail': 'Не удалось загрузить настройки бота.',
   'bot.unavailable': 'Настройки бота пока недоступны на этом сервере.',
+  'bot.engine.note': 'Клиентам отвечает Briano. CQ по-прежнему применяет то, что показано ниже: «поговорить с человеком», длину ответа, лимиты, уведомление об ИИ и сводку при передаче.',
+  'bot.engine.note.off': 'Выбран Briano, но «Briano отвечает» выключено в карточке движка ответов. Пока это не включено, клиентам отвечает CQ с настройками из «Собственных настроек бота CQ».',
+  'bot.engine.applies': 'Правила CQ для ответов Briano',
+  'bot.engine.cqonly': 'Собственные настройки бота CQ',
+  'bot.engine.cqonly.hint': 'Не используются для ответов клиентам, пока отвечает Briano. Сохраняются на случай возврата к CQ. Черновики оператора после передачи по-прежнему используют здешние настройки базы знаний.',
+  'bot.greeting.engine.hint': 'CQ Chat показывает это приветствие, когда клиент открывает чат, ещё до ответа Briano. Пусто: приветствие бота по умолчанию.',
 };

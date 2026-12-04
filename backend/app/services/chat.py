@@ -446,14 +446,21 @@ def _disclosed(text: str, ctx: ChatContext) -> str:
     it above — 'always' repeats it, 'off' relies on the channel's own chrome. The copy itself
     is per tenant and per channel; empty copy means the tenant discloses elsewhere.
     """
+    replied = any(str(m.get("role") or "").lower() in ("bot", "operator")
+                  for m in (ctx.messages or []))
+    return disclose(text, ctx.cfg, ctx.locale, ctx.channel, replied_before=replied)
+
+
+def disclose(text: str, cfg: dict, locale: str | None, channel: str | None, *,
+             replied_before: bool) -> str:
+    """`_disclosed` without a context: the rule itself, shared with the operator's test chat."""
     text = (text or "").strip()
-    mode = chat_prompts.disclosure_mode(ctx.cfg)
+    mode = chat_prompts.disclosure_mode(cfg)
     if mode == "off":
         return text
-    if mode == "first" and any(
-            str(m.get("role") or "").lower() in ("bot", "operator") for m in (ctx.messages or [])):
+    if mode == "first" and replied_before:
         return text
-    line = chat_prompts.disclosure_text(ctx.cfg, ctx.locale, ctx.channel)
+    line = chat_prompts.disclosure_text(cfg, locale, channel)
     if not line or line in text:
         return text
     return f"{text}\n\n{line}" if text else line
@@ -792,31 +799,62 @@ async def _engine_answer(ctx: ChatContext, ev: "_Seq", done, stages: dict, max_c
         return
 
     t = time.monotonic()
-    text = chat_engine.clean_reply(result.text, allowed_hosts=settings.get("allowed_url_hosts"),
-                                   max_chars=max_chars)
+    verdict = chat_engine.reply_checks(result.text, result.tool_calls, settings,
+                                       max_chars=max_chars, notice=notice)
     stages["validate"] = _ms(t)
-    if not text:
+    if verdict.empty:
         yield done(reason="engine_empty", text=notice, handoff=_handoff("engine_empty", ctx),
                    scope=_engine_scope(False))
         return
+    if not verdict.answered:
+        log.info("engine %s reply withheld: %s (client=%s)",
+                 name, verdict.hand_reason, ctx.client_id)
+    handoff = (await _handoff_for(verdict.hand_reason) if verdict.hand_reason
+               else _no_handoff())
+    yield done(reason=REASON_ENGINE, text=verdict.text, handoff=handoff,
+               scope=_engine_scope(verdict.answered))
 
-    answered = True
-    hand_reason = None
-    signal = chat_engine.handoff_signal(text, result.tool_calls, settings)
-    if signal:
-        hand_reason = f"engine_handoff:{signal}"
-    labels = chat_engine.commitment_labels(text)
-    policy = str(settings.get("commitment_policy") or "handoff")
-    flagged = ([lb for lb in labels if lb in chat_safety.NEVER_FROM_KB]
-               if policy == "allow" else labels)
-    if flagged:
-        hand_reason = hand_reason or f"commitment:{flagged[0]}"
-        if policy == "withhold":
-            log.info("engine %s reply withheld: commitment:%s (client=%s)",
-                     name, flagged[0], ctx.client_id)
-            text, answered = notice, False
-    handoff = await _handoff_for(hand_reason) if hand_reason else _no_handoff()
-    yield done(reason=REASON_ENGINE, text=text, handoff=handoff, scope=_engine_scope(answered))
+
+async def preview_engine(cfg: dict, engine: dict | None, text: str, *, thread_id: str | None,
+                         locale: str | None, replied_before: bool,
+                         channel: str = "web") -> dict:
+    """The operator's test chat (BOT tab): one message through step 3 ("get me a human") and
+    step 4 (the engine) of `run_answer`, with the same checks and disclosure — what a customer
+    would read — but no conversation row, no usage row, no hand-over summary and no autopilot /
+    kill-switch gate (the point is to try it before switching it on). Never raises."""
+    started = time.monotonic()
+    locale = chat_prompts.decide_locale(locale, text=text)
+    notice = chat_prompts.handoff_notice_text(locale)
+    max_chars = int(_num(_cfg(cfg, "max_reply_chars"), DEFAULTS["max_reply_chars"]))
+    out: dict = {"thread_id": thread_id, "locale": chat_prompts.normalize_locale(locale),
+                 "original": None, "error": None, "engine_ms": None, "via": None,
+                 "tool_calls": 0, "answered": False}
+    escalation = chat_safety.should_escalate(text, cfg)
+    if escalation:
+        reply = (chat_prompts.safety_notice_text(cfg, locale) if escalation == "distress"
+                 else notice)
+        hand_reason = f"{REASON_ESCALATE}:{escalation}"
+    elif not engine:
+        reply, hand_reason = notice, f"engine_{chat_engine.CONFIG}"
+        out["error"] = {"code": chat_engine.CONFIG, "message": "No answer engine is saved."}
+    else:
+        result, out["thread_id"] = await chat_engine.try_answer(
+            engine, thread_id=thread_id, text=text, locale=locale)
+        out["engine_ms"] = result.latency_ms
+        if not result.ok:
+            reply, hand_reason = notice, f"engine_{result.code or chat_engine.ERROR}"
+            out["error"] = {"code": result.code, "message": result.message}
+        else:
+            verdict = chat_engine.reply_checks(
+                result.text, result.tool_calls, engine.get("settings") or {},
+                max_chars=max_chars, notice=notice)
+            reply, hand_reason = verdict.text, verdict.hand_reason
+            out.update(original=result.text, via=result.via, answered=verdict.answered,
+                       tool_calls=len(result.tool_calls or []))
+    out["reply"] = disclose(reply, cfg, locale, channel, replied_before=replied_before)
+    out["handoff"] = {"recommended": bool(hand_reason), "reason": hand_reason}
+    out["latency_ms"] = _ms(started)
+    return out
 
 
 # --- run_answer: the public autopilot -----------------------------------------

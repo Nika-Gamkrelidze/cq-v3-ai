@@ -297,10 +297,23 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   token and settings. **Test connection** creates one thread, then opens and closes that
   thread's WebSocket (`briano.check_socket`) — no customer message is sent — and its result's
   `step` (`rest` | `websocket`) says which address failed.
-  Not verified against the real Briano API yet (no test token): the order "POST message, then
-  open the socket" is Briano's documented one; if a fast answer can finish before the socket
-  opens, the history read recovers it. Usage rows carry provider `briano`, model `briano`
-  (`model_label`), `characters` = reply length; no price row exists until the operator adds one.
+  **Test chat** (2026-12-04, under the card once Briano is saved; `POST /admin/chat/{tid}/
+  engine/try` → `chat.preview_engine` → `chat_engine.try_answer`): the operator writes as a
+  customer and sees the reply after CQ's checks and AI notice, plus the verdict (answered /
+  goes to a person and why), with the SAVED engine even before "Briano answers" is ticked.
+  No conversation row, no usage row, no hand-over summary; the Briano thread lives in the
+  browser. The rule for what CQ does with a reply is ONE function, `chat_engine.reply_checks`,
+  called by both the public bot and the test chat — keep it that way, or the test lies.
+  `allow_all_links` (setting, default false; "Keep every link Briano sends") keeps every
+  http(s) link whatever the host; javascript:/mailto:/credentials/images still go.
+  While Briano is the saved engine, the BOT tab folds CQ's own answer settings (persona,
+  refusal, retrieval, answer policy, hours, off-topic) into a closed section and keeps what
+  CQ still applies to Briano (greeting — CQ Chat shows it when a chat opens — languages,
+  escalation, reply length, caps, chat model, hand-over summary, disclosure). It learns the
+  engine from `GET /chat/config`'s `answer_engine` (`{engine, enabled}`, no URL or token).
+  Verified against the real Briano dev API on 2026-12-04 (§6). Usage rows carry provider
+  `briano`, model `briano` (`model_label`), `characters` = reply length; no price row exists
+  until the operator adds one.
 - **Ask the KB** (2026-12-01; `services/kb_ask.py`, `routers/kb_ask.py`, `db/kb_ask.sql`,
   contract **`docs/ASK_THE_KB.md`**, words in **`GLOSSARY.md`**). An operator of a workspace's
   contact centre pastes a customer's question into their own system (first: TBC Pay's
@@ -982,6 +995,18 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   provider `briano`. If *Test connection* fails only at the WebSocket step on the first real
   try, Briano may refuse a socket for a conversation with no message yet — read its reason in
   the result before changing code.
+- **2026-12-04 — first real Briano test.** Briano's dev server (address in the GPI workspace's engine
+  settings, not in this public repo; WebSocket `wss://` on the same host, provider `gpi` = GPI
+  Insurance's agent) saved in the GPI workspace, "Briano answers" unticked. *Test connection* passed (3.3 s, both addresses). 11
+  questions in ka/ru/en from inside cq-api with CQ's own client: answers in the customer's
+  language, typically 15-19 s, one 35 s (4 searches) — the owner raised `timeout_s` to 40, the
+  maximum (CQ Chat stops at 45). Briano's OpenAPI (`/openapi.json`): thread `config` defaults
+  `celery: true, socket: true` = the WebSocket flow CQ uses; leave them. Findings for
+  Briano/GPI: two different hotline numbers in answers, a typo in the greeting, Markdown
+  (`**bold**`, `[text](url)`) whose rendering per channel is unchecked. The owner asked to keep
+  every Briano link (→ `allow_all_links`) and for the test chat + folded settings (§3).
+  **Not done:** the commitment policy for prices (default `handoff`), a full test through the
+  CQ Chat widget in a test tenant, a price row for `briano`.
 - **2026-12-01 — Ask the KB, CQ side.** The owner asked for an endpoint per workspace so
   operators can ask the knowledge base and copy or read the answer, first on TBC Pay's
   `/operator` page (a separate project; its session was not open, so that side is not built).

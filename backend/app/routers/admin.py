@@ -18,6 +18,7 @@ from ..db import pool
 from ..services import (ai_config, ai_registry, chat_credentials, chat_engine,
                         chat_engine_store, chat_store, claude, health_metrics, limits, noc,
                         sentiment, settings_store, usage, voice)
+from ..services import chat as chat_svc
 from ..services import transcription as transcription_svc
 from .kb import count_public_documents
 
@@ -938,6 +939,40 @@ async def test_chat_engine(tenant_id: str):
     if (missing := await _engine_tenant(tenant_id)) is not None:
         return missing
     return await chat_engine.test_connection(await chat_engine_store.load_for_test(tenant_id))
+
+
+class EngineTryBody(BaseModel):
+    text: str = Field(min_length=1, max_length=8_000)
+    # The engine's thread from the previous reply of this test conversation; None starts one.
+    thread_id: str | None = Field(default=None, max_length=200, pattern=r"^[A-Za-z0-9_.:-]+$")
+    locale: str | None = Field(default=None, max_length=10)
+    # True after the bot has replied once in this test conversation (disclosure 'first').
+    replied_before: bool = False
+
+
+@router.post("/chat/{tenant_id}/engine/try", dependencies=[Depends(require_admin)])
+async def try_chat_engine(tenant_id: str, body: EngineTryBody):
+    """The BOT tab's test chat: one customer message through CQ's "talk to a person" check, the
+    workspace's SAVED engine (switched on or not) and CQ's reply checks and disclosure — the
+    reply a customer would read — without any customer, conversation row or usage row. 200
+    either way; `handoff.reason` / `error` say what went wrong. `live` says whether customers
+    would get this right now (autopilot on, engine switched on, no kill switch)."""
+    if (missing := await _engine_tenant(tenant_id)) is not None:
+        return missing
+    text = body.text.strip()
+    if not text:
+        return JSONResponse(status_code=400, content={"detail": "Type a message first.",
+                                                      "code": "empty_content"})
+    cfg = await chat_store.get_chat_config(tenant_id)
+    engine = await chat_engine_store.load_for_test(tenant_id)
+    out = await chat_svc.preview_engine(cfg, engine, text, thread_id=body.thread_id,
+                                        locale=body.locale, replied_before=body.replied_before)
+    kill = await settings_store.get_autopilot_kill_switch()
+    state = await chat_engine_store.engine_state(tenant_id)
+    out["live"] = {"autopilot": bool(cfg.get("autopilot_enabled")),
+                   "engine_enabled": state["enabled"],
+                   "killed": settings_store.autopilot_killed(kill, tenant_id)}
+    return out
 
 
 # ---------------------------------------------------------------------------
