@@ -27,6 +27,7 @@ interface TryResult {
   latency_ms: number;
   via: string | null;
   tool_calls: number;
+  tool_names?: string[];
   live?: { autopilot: boolean; engine_enabled: boolean; killed: boolean };
 }
 type Line = { id: number; who: 'me'; text: string } | { id: number; who: 'bot'; r: TryResult };
@@ -129,6 +130,9 @@ export function EngineTry({ timeoutS }: { timeoutS: number }) {
                     : <span className={s.tag}>{t('eng.try.answered')}</span>}
                 {r.engine_ms != null ? <span>{t('eng.try.time', { s: secs(r.engine_ms) })}</span>
                   : <span>{t('eng.try.noengine')}</span>}
+                {r.tool_names?.length ? (
+                  <span>{t('eng.try.tools', { names: r.tool_names.join(', ') })}</span>
+                ) : null}
                 {changed ? (
                   <button type="button" className={s.linkish}
                           onClick={() => setOpen(o => ({ ...o, [l.id]: !o[l.id] }))}>

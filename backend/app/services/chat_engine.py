@@ -338,7 +338,8 @@ def commitment_labels(text: str) -> list[str]:
             if pattern.search(text or "")]
 
 
-def _tool_names(tool_calls) -> list[str]:
+def tool_names(tool_calls) -> list[str]:
+    """The names of the tools in an engine reply's `tool_calls`, lower case."""
     names: list[str] = []
     for call in tool_calls or []:
         if isinstance(call, str):
@@ -360,9 +361,14 @@ def handoff_signal(text: str, tool_calls, settings: dict) -> str | None:
         if phrase and phrase.lower() in low:
             return "phrase"
     wanted = {str(t).strip().lower() for t in settings.get("handoff_tools") or [] if str(t).strip()}
-    if wanted and wanted.intersection(_tool_names(tool_calls)):
+    if wanted and wanted.intersection(tool_names(tool_calls)):
         return "tool"
     return None
+
+
+def engine_decides(settings: dict | None) -> bool:
+    """True when only the engine hands a chat to a person (`handoff_mode: engine`)."""
+    return str((settings or {}).get("handoff_mode") or "cq") == "engine"
 
 
 @dataclass
@@ -391,6 +397,10 @@ def reply_checks(raw: str, tool_calls, settings: dict, *, max_chars: int,
     signal = handoff_signal(text, tool_calls, settings)
     if signal:
         hand_reason = f"engine_handoff:{signal}"
+    if engine_decides(settings):
+        # The insurer's own agent decides when a person takes over: CQ's figure and promise
+        # rules do not hand over (nor withhold) — only the engine's listed phrases and tools.
+        return ReplyVerdict(text, answered, hand_reason)
     labels = commitment_labels(text)
     policy = str(settings.get("commitment_policy") or "handoff")
     flagged = ([lb for lb in labels if lb in chat_safety.NEVER_FROM_KB]

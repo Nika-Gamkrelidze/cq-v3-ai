@@ -22,6 +22,7 @@ import { EngineTry } from './EngineTry';
 
 const ADMIN = { scope: 'admin' } as const;
 const POLICIES = ['handoff', 'withhold', 'allow'] as const;
+const HANDOFF_MODES = ['cq', 'engine'] as const;
 const LANGS = ['en', 'ka', 'ru'] as const;
 
 interface EngineSettings {
@@ -29,6 +30,7 @@ interface EngineSettings {
   default_locale?: string;
   locale_map?: Record<string, string>;
   commitment_policy?: string;
+  handoff_mode?: string;
   allowed_url_hosts?: string[];
   allow_all_links?: boolean;
   handoff_phrases?: string[];
@@ -53,7 +55,7 @@ interface TestResult {
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter(x => typeof x === 'string') : []);
 
 /** Which engine is saved and whether it answers — the BOT tab folds CQ's own settings by it. */
-export interface EngineState { engine: string; enabled: boolean }
+export interface EngineState { engine: string; enabled: boolean; handoff_mode?: string }
 
 export function EngineCard({ onEngine }: { onEngine?: (s: EngineState) => void } = {}) {
   const ws = useWs();
@@ -76,6 +78,7 @@ export function EngineCard({ onEngine }: { onEngine?: (s: EngineState) => void }
   const [locale, setLocale] = useState('');
   const [localeMap, setLocaleMap] = useState<Record<string, string>>({ en: '', ka: '', ru: '' });
   const [policy, setPolicy] = useState<string>('handoff');
+  const [handoffMode, setHandoffMode] = useState<string>('cq');
   const [hosts, setHosts] = useState('');
   const [allLinks, setAllLinks] = useState(false);
   const [phrases, setPhrases] = useState('');
@@ -99,11 +102,13 @@ export function EngineCard({ onEngine }: { onEngine?: (s: EngineState) => void }
     setLocaleMap({ en: m.en || '', ka: m.ka || '', ru: m.ru || '' });
     setPolicy(POLICIES.includes(s.commitment_policy as typeof POLICIES[number])
       ? (s.commitment_policy as string) : 'handoff');
+    setHandoffMode(s.handoff_mode === 'engine' ? 'engine' : 'cq');
     setHosts(list(s.allowed_url_hosts).join(', '));
     setAllLinks(s.allow_all_links === true);
     setPhrases(list(s.handoff_phrases).join('\n'));
     setTools(list(s.handoff_tools).join(', '));
-    onEngine?.({ engine: e.engine || 'cq', enabled: !!e.enabled && (e.engine || 'cq') !== 'cq' });
+    onEngine?.({ engine: e.engine || 'cq', enabled: !!e.enabled && (e.engine || 'cq') !== 'cq',
+                handoff_mode: s.handoff_mode === 'engine' ? 'engine' : 'cq' });
   }, [onEngine]);
 
   const load = useCallback(async () => {
@@ -143,6 +148,7 @@ export function EngineCard({ onEngine }: { onEngine?: (s: EngineState) => void }
         default_locale: locale.trim() || null,
         locale_map: map,
         commitment_policy: policy,
+        handoff_mode: handoffMode,
         allowed_url_hosts: split(hosts, /[,\s]+/),
         allow_all_links: allLinks,
         handoff_phrases: split(phrases, /\n+/),
@@ -259,13 +265,26 @@ export function EngineCard({ onEngine }: { onEngine?: (s: EngineState) => void }
                 {LANGS.map(l => field(`e_loc_${l}`, `eng.locale.${l}`, localeMap[l],
                   v => setLocaleMap(m => ({ ...m, [l]: v })), { placeholder: locale || 'en' }))}
               </div>
-              <label htmlFor="e_policy" style={{ marginTop: 12 }}>
-                <span>{t('eng.policy')}</span> <Tip text={t('eng.policy.hint')} />
+              <label htmlFor="e_handoff" style={{ marginTop: 12 }}>
+                <span>{t('eng.handoff')}</span> <Tip text={t('eng.handoff.hint')} />
               </label>
               <Select
-                id="e_policy" value={policy} onChange={setPolicy} ariaLabel={t('eng.policy')}
-                options={POLICIES.map(p => ({ value: p, label: t('eng.policy.' + p) }))}
+                id="e_handoff" value={handoffMode} onChange={setHandoffMode} ariaLabel={t('eng.handoff')}
+                options={HANDOFF_MODES.map(m => ({ value: m, label: t('eng.handoff.' + m) }))}
               />
+              {handoffMode === 'engine' ? (
+                <div className="hint">{t('eng.handoff.engine.note')}</div>
+              ) : (
+                <>
+                  <label htmlFor="e_policy" style={{ marginTop: 12 }}>
+                    <span>{t('eng.policy')}</span> <Tip text={t('eng.policy.hint')} />
+                  </label>
+                  <Select
+                    id="e_policy" value={policy} onChange={setPolicy} ariaLabel={t('eng.policy')}
+                    options={POLICIES.map(p => ({ value: p, label: t('eng.policy.' + p) }))}
+                  />
+                </>
+              )}
               <label className="inline" style={{ gap: 8, marginTop: 12 }}>
                 <input type="checkbox" style={{ width: 'auto' }} checked={allLinks}
                        onChange={e => setAllLinks(e.target.checked)} />

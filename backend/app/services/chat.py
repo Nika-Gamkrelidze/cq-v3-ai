@@ -828,8 +828,9 @@ async def preview_engine(cfg: dict, engine: dict | None, text: str, *, thread_id
     max_chars = int(_num(_cfg(cfg, "max_reply_chars"), DEFAULTS["max_reply_chars"]))
     out: dict = {"thread_id": thread_id, "locale": chat_prompts.normalize_locale(locale),
                  "original": None, "error": None, "engine_ms": None, "via": None,
-                 "tool_calls": 0, "answered": False}
-    escalation = chat_safety.should_escalate(text, cfg)
+                 "tool_calls": 0, "tool_names": [], "answered": False}
+    escalation = (None if engine and chat_engine.engine_decides(engine.get("settings"))
+                  else chat_safety.should_escalate(text, cfg))
     if escalation:
         reply = (chat_prompts.safety_notice_text(cfg, locale) if escalation == "distress"
                  else notice)
@@ -850,7 +851,8 @@ async def preview_engine(cfg: dict, engine: dict | None, text: str, *, thread_id
                 max_chars=max_chars, notice=notice)
             reply, hand_reason = verdict.text, verdict.hand_reason
             out.update(original=result.text, via=result.via, answered=verdict.answered,
-                       tool_calls=len(result.tool_calls or []))
+                       tool_calls=len(result.tool_calls or []),
+                       tool_names=chat_engine.tool_names(result.tool_calls))
     out["reply"] = disclose(reply, cfg, locale, channel, replied_before=replied_before)
     out["handoff"] = {"recommended": bool(hand_reason), "reason": hand_reason}
     out["latency_ms"] = _ms(started)
@@ -961,7 +963,10 @@ async def run_answer(ctx: ChatContext) -> AsyncIterator[ChatEvent]:
     #    before the model is called: answering the literal question when someone has asked for
     #    a person (or is describing an emergency, or has said "lawyer") is the single most
     #    expensive way for this product to be technically correct.
-    escalation = chat_safety.should_escalate(_last_customer_text(ctx), ctx.cfg)
+    # Not when the workspace's engine alone decides hand-overs (`handoff_mode: engine`): the
+    # insurer's own agent gets "I want a person" too, and answers it its own way.
+    escalation = (None if ctx.engine and chat_engine.engine_decides(ctx.engine.get("settings"))
+                  else chat_safety.should_escalate(_last_customer_text(ctx), ctx.cfg))
     if escalation:
         handoff = await _handoff_with_summary(f"{REASON_ESCALATE}:{escalation}", ctx, stages)
         # These turns used to get the refusal copy — "I don't have that in my knowledge base"

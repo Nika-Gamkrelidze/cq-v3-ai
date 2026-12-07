@@ -311,8 +311,22 @@ def test_the_bot_tab_config_says_which_engine_answers(api, ws):
     api.put(f"/admin/chat/{tid}/engine", headers=ADMIN, json=_engine_body(enabled=False))
     off = api.get("/chat/config", headers=tenant)
     assert off.status_code == 200, off.text
-    assert off.json()["answer_engine"] == {"engine": "briano", "enabled": False}
+    assert off.json()["answer_engine"] == {"engine": "briano", "enabled": False,
+                                           "handoff_mode": "cq"}
     api.put(f"/admin/chat/{tid}/engine", headers=ADMIN, json=_engine_body())
     on = api.get("/chat/config", headers=tenant).json()
-    assert on["answer_engine"] == {"engine": "briano", "enabled": True}
+    assert on["answer_engine"] == {"engine": "briano", "enabled": True, "handoff_mode": "cq"}
     assert TOKEN not in json.dumps(on) and "briano.test" not in json.dumps(on)
+
+
+def test_the_tab_learns_when_only_briano_hands_over(api, ws):
+    tid = ws["client_id"]
+    tenant = {"X-API-Key": "tk-" + ws["slug"]}
+    api.put(f"/admin/chat/{tid}/engine", headers=ADMIN,
+            json=_engine_body(settings={"handoff_mode": "engine"}))
+    assert api.get("/chat/config", headers=tenant).json()["answer_engine"]["handoff_mode"] == "engine"
+    bad = api.put(f"/admin/chat/{tid}/engine", headers=ADMIN,
+                  json=_engine_body(settings={"handoff_mode": "sometimes"}))
+    assert bad.status_code == 400
+    api.put(f"/admin/chat/{tid}/engine", headers=ADMIN,
+            json=_engine_body(settings={"handoff_mode": None}))

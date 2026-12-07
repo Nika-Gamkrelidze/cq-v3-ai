@@ -84,6 +84,12 @@ export const en: Dict = {
   'eng.esc.complaint': 'the customer asked for a person or complained',
   'eng.esc.legal_threat': 'the customer mentioned a lawyer or a court',
   'eng.esc.distress': 'the customer described an emergency, so the emergency number is sent first',
+  'eng.handoff': 'Who hands the chat to a person',
+  'eng.handoff.hint': 'CQ\'s rules and Briano: CQ hands the chat over when the customer asks for a person or uses a hand-over word, when a reply names a figure or a promise (see below), and when Briano says so. Only Briano: CQ never hands over on its own; the chat goes to a person only when Briano\'s reply has a hand-over phrase or tool listed below. If Briano fails or is too slow, the chat still goes to a person.',
+  'eng.handoff.cq': 'CQ\'s rules and Briano',
+  'eng.handoff.engine': 'Only Briano',
+  'eng.handoff.engine.note': 'CQ does not hand over because of the customer\'s words or because of figures and promises. Briano has no hand-over signal of its own, so list below the phrase or tool name Briano uses when a person should take over. With nothing listed, a chat goes to a person only when Briano fails.',
+  'eng.try.tools': 'Briano used: {names}',
 };
 
 export const ka: Dict = {
@@ -166,6 +172,12 @@ export const ka: Dict = {
   'eng.esc.complaint': 'მომხმარებელმა ადამიანი მოითხოვა ან უჩივის',
   'eng.esc.legal_threat': 'მომხმარებელმა ახსენა ადვოკატი ან სასამართლო',
   'eng.esc.distress': 'მომხმარებელმა გადაუდებელი შემთხვევა აღწერა, ამიტომ ჯერ სასწრაფოს ნომერი იგზავნება',
+  'eng.handoff': 'ვინ გადასცემს ჩატს ადამიანს',
+  'eng.handoff.hint': 'CQ-ს წესები და Briano: CQ ჩატს გადასცემს, როცა მომხმარებელი ადამიანს ითხოვს ან გადაცემის სიტყვას იყენებს, როცა პასუხში ჩანს თანხა ან დაპირება (იხ. ქვემოთ), და როცა ამას Briano ამბობს. მხოლოდ Briano: CQ თავისით არასოდეს გადასცემს; ჩატი ადამიანთან მხოლოდ მაშინ გადადის, როცა Briano-ს პასუხში არის ქვემოთ ჩამოთვლილი გადაცემის ფრაზა ან ინსტრუმენტი. თუ Briano ვერ პასუხობს ან ძალიან აგვიანებს, ჩატი მაინც ადამიანთან გადადის.',
+  'eng.handoff.cq': 'CQ-ს წესები და Briano',
+  'eng.handoff.engine': 'მხოლოდ Briano',
+  'eng.handoff.engine.note': 'CQ არ გადასცემს ჩატს მომხმარებლის სიტყვების ან თანხებისა და დაპირებების გამო. Briano-ს გადაცემის საკუთარი სიგნალი არ აქვს, ამიტომ ქვემოთ ჩაწერეთ ფრაზა ან ინსტრუმენტის სახელი, რომელსაც Briano იყენებს, როცა ადამიანმა უნდა გააგრძელოს. თუ არაფერია ჩაწერილი, ჩატი ადამიანთან მხოლოდ Briano-ს შეფერხებისას გადადის.',
+  'eng.try.tools': 'Briano-მ გამოიყენა: {names}',
 };
 
 export const ru: Dict = {
@@ -248,4 +260,10 @@ export const ru: Dict = {
   'eng.esc.complaint': 'клиент попросил человека или пожаловался',
   'eng.esc.legal_threat': 'клиент упомянул юриста или суд',
   'eng.esc.distress': 'клиент описал экстренный случай, поэтому сначала отправляется номер экстренной службы',
+  'eng.handoff': 'Кто передаёт чат человеку',
+  'eng.handoff.hint': 'Правила CQ и Briano: CQ передаёт чат, когда клиент просит человека или использует слово передачи, когда в ответе есть сумма или обещание (см. ниже), и когда об этом говорит Briano. Только Briano: CQ сам никогда не передаёт; чат переходит к человеку, только если в ответе Briano есть фраза или инструмент передачи из списка ниже. Если Briano не отвечает или отвечает слишком долго, чат всё равно переходит к человеку.',
+  'eng.handoff.cq': 'Правила CQ и Briano',
+  'eng.handoff.engine': 'Только Briano',
+  'eng.handoff.engine.note': 'CQ не передаёт чат из-за слов клиента или из-за сумм и обещаний. У Briano нет своего сигнала передачи, поэтому укажите ниже фразу или имя инструмента, которые Briano использует, когда должен подключиться человек. Если ничего не указано, чат переходит к человеку только при сбое Briano.',
+  'eng.try.tools': 'Briano использовал: {names}',
 };

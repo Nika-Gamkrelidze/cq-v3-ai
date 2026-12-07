@@ -133,6 +133,7 @@ export const en: Dict = {
   'bot.engine.cqonly': 'CQ\'s own bot settings',
   'bot.engine.cqonly.hint': 'Not used for customer replies while Briano answers. They are kept for when you switch back to CQ. Operator drafts after a hand-over still use the knowledge-base settings here.',
   'bot.greeting.engine.hint': 'CQ Chat shows this greeting when a customer opens the chat, before Briano answers anything. Empty: the default bot\'s greeting.',
+  'bot.engine.note.decides': 'Customer replies come from Briano, and only Briano hands a chat to a person. CQ still applies what is shown below: reply length, limits, the AI notice and the hand-over summary.',
 };
 
 export const ka: Dict = {
@@ -258,6 +259,7 @@ export const ka: Dict = {
   'bot.engine.cqonly': 'CQ-ს საკუთარი ბოტის პარამეტრები',
   'bot.engine.cqonly.hint': 'არ გამოიყენება მომხმარებლის პასუხებისთვის, სანამ Briano პასუხობს. ინახება CQ-ზე დაბრუნებისთვის. ადამიანზე გადაცემის შემდეგ ოპერატორის მონახაზები კვლავ აქაური ცოდნის ბაზის პარამეტრებს იყენებს.',
   'bot.greeting.engine.hint': 'CQ Chat ამ მისალმებას აჩვენებს, როცა მომხმარებელი ჩატს ხსნის, სანამ Briano რამეს უპასუხებს. ცარიელი: ნაგულისხმევი ბოტის მისალმება.',
+  'bot.engine.note.decides': 'მომხმარებლებს Briano პასუხობს და ჩატს ადამიანს მხოლოდ Briano გადასცემს. CQ კვლავ იყენებს ქვემოთ ნაჩვენებს: პასუხის სიგრძე, ლიმიტები, AI-ს შეტყობინება და გადაცემის შეჯამება.',
 };
 
 export const ru: Dict = {
@@ -383,4 +385,5 @@ export const ru: Dict = {
   'bot.engine.cqonly': 'Собственные настройки бота CQ',
   'bot.engine.cqonly.hint': 'Не используются для ответов клиентам, пока отвечает Briano. Сохраняются на случай возврата к CQ. Черновики оператора после передачи по-прежнему используют здешние настройки базы знаний.',
   'bot.greeting.engine.hint': 'CQ Chat показывает это приветствие, когда клиент открывает чат, ещё до ответа Briano. Пусто: приветствие бота по умолчанию.',
+  'bot.engine.note.decides': 'Клиентам отвечает Briano, и только Briano передаёт чат человеку. CQ по-прежнему применяет то, что показано ниже: длину ответа, лимиты, уведомление об ИИ и сводку при передаче.',
 };

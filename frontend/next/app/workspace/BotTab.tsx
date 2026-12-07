@@ -101,6 +101,8 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
   // exist and come back as they were when CQ answers again). `engineLive` = Briano answers now.
   const brianoChosen = engineState?.engine === 'briano';
   const engineLive = brianoChosen && !!engineState?.enabled;
+  // Only Briano hands chats to a person: CQ's "talk to a person" words are not used then.
+  const engineDecides = brianoChosen && engineState?.handoff_mode === 'engine';
   const [needPublic, setNeedPublic] = useState(false);
   const [msg, setMsg] = useState<{ text: string; kind: '' | 'ok' | 'err' }>({ text: '', kind: '' });
   const [saving, setSaving] = useState(false);
@@ -460,7 +462,8 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
           {engineCard}
           <div className="card">
             <div className="hint" style={{ marginTop: 0 }}>
-              {t(engineLive ? 'bot.engine.note' : 'bot.engine.note.off')}
+              {t(!engineLive ? 'bot.engine.note.off'
+                : engineDecides ? 'bot.engine.note.decides' : 'bot.engine.note')}
             </div>
           </div>
           {autopilotCard}
@@ -471,7 +474,7 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
           </div>
           <div className="card">
             <h3>{t('bot.engine.applies')}</h3>
-            {escalationField}
+            {engineDecides ? null : escalationField}
             <div className="row">
               {maxCharsField}
             </div>
@@ -486,6 +489,7 @@ export function BotTab({ on, gen }: { on: boolean; gen: number }) {
             <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{t('bot.engine.cqonly')}</summary>
             <div className="hint">{t('bot.engine.cqonly.hint')}</div>
             <div style={{ marginTop: 12 }}>{personaField}</div>
+            {engineDecides ? <div style={{ marginTop: 14 }}>{escalationField}</div> : null}
             <h3 style={{ marginTop: 18 }}><span>{t('bot.refusal')}</span><Tip text={t('bot.refusal.hint')} /></h3>
             {trio('b_ref', refusal, setRefusal, builtin.refusal)}
             {retrievalFields(false)}

@@ -146,3 +146,47 @@ def test_allow_all_links_is_off_by_default_and_must_be_a_boolean():
     assert chat_engine_store.validate_settings({"allow_all_links": True}) == {"allow_all_links": True}
     with pytest.raises(ValueError):
         chat_engine_store.validate_settings({"allow_all_links": "yes"})
+
+
+# --------------------------------------------------------------------------- #
+# "Only Briano hands the chat to a person" (handoff_mode: engine)
+ONLY_BRIANO = {"handoff_mode": "engine"}
+
+
+def test_only_briano_asking_for_a_person_goes_to_briano_not_to_a_person(fake):
+    fake.answers = ["I cannot transfer you from this chat; please call 032 2 505 111."]
+    out = _preview("I want to talk to a real person", engine=_engine(**ONLY_BRIANO))
+    assert fake.asks and out["handoff"] == {"recommended": False, "reason": None}
+    assert out["reply"].startswith("I cannot transfer you")
+
+
+def test_only_briano_figures_and_promises_do_not_hand_over(fake):
+    fake.answers = ["From 80 GEL a month, 2% a year, and you are covered abroad."]
+    for policy in ("handoff", "withhold", "allow"):
+        out = _preview("price?", engine=_engine(commitment_policy=policy, **ONLY_BRIANO))
+        assert out["handoff"]["recommended"] is False and "80 GEL" in out["reply"], policy
+
+
+def test_only_briano_its_listed_phrase_or_tool_still_hands_over(fake):
+    fake.answers = ["Let me connect you with an operator."]
+    out = _preview("help", engine=_engine(handoff_phrases=["connect you with an operator"],
+                                          **ONLY_BRIANO))
+    assert out["handoff"] == {"recommended": True, "reason": "engine_handoff:phrase"}
+    fake.tool_calls = [{"type": "function_call", "function": {"name": "transfer_to_human"}}]
+    fake.answers = ["One moment."]
+    out = _preview("help", engine=_engine(handoff_tools=["transfer_to_human"], **ONLY_BRIANO))
+    assert out["handoff"]["reason"] == "engine_handoff:tool"
+    assert out["tool_names"] == ["transfer_to_human"]
+
+
+def test_only_briano_a_briano_failure_still_hands_over(fake):
+    fake.errors = [briano.BrianoError(briano.TIMEOUT, "slow")]
+    out = _preview("hello", engine=_engine(**ONLY_BRIANO))
+    assert out["handoff"] == {"recommended": True, "reason": "engine_timeout"}
+
+
+def test_handoff_mode_is_cq_by_default_and_validated():
+    assert chat_engine_store.SETTINGS_DEFAULTS["handoff_mode"] == "cq"
+    assert chat_engine_store.validate_settings({"handoff_mode": "Engine"}) == {"handoff_mode": "engine"}
+    with pytest.raises(ValueError):
+        chat_engine_store.validate_settings({"handoff_mode": "both"})

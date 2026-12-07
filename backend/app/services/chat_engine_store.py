@@ -30,6 +30,10 @@ ENGINE_BRIANO = "briano"
 ENGINES = (ENGINE_CQ, ENGINE_BRIANO)
 
 COMMITMENT_POLICIES = ("handoff", "withhold", "allow")
+# Who hands a chat to a person: "cq" = CQ's rules ("talk to a person" words, figures and
+# promises) AND the engine's signals; "engine" = only the engine (its listed phrases/tools) —
+# the insurer's own agent decides. An engine failure hands over under both.
+HANDOFF_MODES = ("cq", "engine")
 
 # Every knob the Briano engine reads, with its default. `describe()` returns the effective
 # values so the console can show what an empty field means.
@@ -49,6 +53,9 @@ SETTINGS_DEFAULTS: dict = {
     #   allow    — sent, no hand-over (Briano is the insurer's own vetted agent).
     # "you are covered"-style assurances hand off under every policy.
     "commitment_policy": "handoff",
+    # "cq" | "engine" — see HANDOFF_MODES. Under "engine" neither CQ's escalation words nor
+    # `commitment_policy` hand over; only `handoff_phrases` / `handoff_tools` (and failures) do.
+    "handoff_mode": "cq",
     # Hosts whose links may reach the customer (and their subdomains). Every other URL is removed.
     "allowed_url_hosts": [],
     # True: every http(s) link the engine writes reaches the customer, whatever its host (the
@@ -188,6 +195,11 @@ def validate_settings(settings) -> dict:
                     raise ValueError(f"{f}: {k!r} is not one of en, ka, ru")
                 if str(v or "").strip():
                     out[key][lang] = _locale(v, f"{f}.{lang}")
+        elif key == "handoff_mode":
+            mode = str(value).strip().lower()
+            if mode not in HANDOFF_MODES:
+                raise ValueError(f"{f} must be one of {', '.join(HANDOFF_MODES)}")
+            out[key] = mode
         elif key == "commitment_policy":
             policy = str(value).strip().lower()
             if policy not in COMMITMENT_POLICIES:
@@ -282,12 +294,14 @@ def is_complete(row) -> bool:
 async def engine_state(client_id: str) -> dict:
     """`{"engine": "cq" | "briano", "enabled": bool}` — which engine is chosen for this
     workspace and whether it answers customers. No URL, provider or token: the BOT tab of every
-    reader (owners included) uses it to fold away settings the chosen engine does not use."""
+    reader (owners included) uses it to fold away settings the chosen engine does not use;
+    `handoff_mode` says whether CQ's "talk to a person" words still apply."""
     row = await _row(client_id)
     if row is None:
-        return {"engine": ENGINE_CQ, "enabled": False}
+        return {"engine": ENGINE_CQ, "enabled": False, "handoff_mode": "cq"}
     return {"engine": row["engine"],
-            "enabled": bool(row["enabled"] and row["engine"] != ENGINE_CQ and is_complete(row))}
+            "enabled": bool(row["enabled"] and row["engine"] != ENGINE_CQ and is_complete(row)),
+            "handoff_mode": effective_settings(row["settings"]).get("handoff_mode") or "cq"}
 
 
 async def answers_elsewhere(client_id: str) -> bool:

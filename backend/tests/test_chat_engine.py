@@ -438,3 +438,28 @@ def test_the_path_locale_follows_the_map_then_the_default():
     assert chat_engine.path_locale(s, "ka") == "ka"
     assert chat_engine.path_locale(s, "ru") == "en"
     assert chat_engine.path_locale({}, "ru") == "en"
+
+
+
+# --------------------------------------------------------------------------- #
+# The public bot when only the engine hands chats to a person (handoff_mode: engine)
+def test_only_the_engine_hands_over_so_a_request_for_a_person_reaches_briano(env):
+    env.fake.answers = ["Please call our hotline; I cannot transfer you from this chat."]
+    events = _drain(_ctx("I want to talk to a real person",
+                         engine=_engine(handoff_mode="engine")))
+    done = _done(events)
+    assert env.fake.asks and done["handoff"]["recommended"] is False
+    assert done["reply"]["text"].startswith("Please call our hotline")
+
+
+def test_only_the_engine_hands_over_so_a_figure_is_sent_without_a_person(env):
+    env.fake.answers = ["Car insurance costs 48 GEL a month."]
+    done = _done(_drain(_ctx("price?", engine=_engine(handoff_mode="engine",
+                                                      commitment_policy="withhold"))))
+    assert "48 GEL" in done["reply"]["text"] and done["handoff"]["recommended"] is False
+
+
+def test_only_the_engine_hands_over_but_a_failure_still_goes_to_a_person(env):
+    env.fake.errors = [briano.BrianoError(briano.TIMEOUT, "slow")]
+    done = _done(_drain(_ctx("hello", engine=_engine(handoff_mode="engine"))))
+    assert done["handoff"]["recommended"] is True
