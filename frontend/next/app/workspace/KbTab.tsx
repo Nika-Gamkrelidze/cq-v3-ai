@@ -22,6 +22,7 @@ import { Overview } from './kb/Overview';
 import { Retrieval } from './kb/Retrieval';
 import { Unanswered } from './kb/Unanswered';
 import { AskAccess } from './kb/AskAccess';
+import { AskSummary } from './kb/AskSummary';
 
 type Section = 'overview' | 'documents' | 'import' | 'chunks' | 'retrieval' | 'duplicates' | 'activity'
   | 'ask' | 'maint';
@@ -99,6 +100,7 @@ export function KbTab({ on, gen }: { on: boolean; gen: number }) {
       </div>
       <div className={sec === 'ask' ? undefined : 'hidden'}>
         {ws.operator ? <AskAccess on={shown('ask')} gen={gen} /> : null}
+        {ws.canConfigure ? <AskSummary on={shown('ask')} gen={gen} /> : null}
         {ws.canConfigure ? <Unanswered on={shown('ask')} gen={gen} onAdd={addToKb} /> : null}
       </div>
       <div className={sec === 'maint' ? undefined : 'hidden'}>

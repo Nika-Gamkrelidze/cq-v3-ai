@@ -9,6 +9,8 @@
   POST /v1/ask/{id}/feedback      👍/👎 and "copied", same credential, same workspace only.
   GET  /kb/ask/unanswered         the workspace's Unanswered questions (owner, members, the
                                   superadmin acting as the workspace) — never the chat connection.
+  GET  /kb/ask/settings           the AI-summary switch: read by any member, changed (PUT) by the
+  PUT  /kb/ask/settings           owner / API key / superadmin acting as the workspace.
   GET  /kb/ask/access             the workspace's Ask the KB key: status and key ids, never a
   POST /kb/ask/access             secret; generate / regenerate (old key lives one more day);
   POST /kb/ask/access/stop-old    revoke the old keys now. SUPERADMIN acting as the workspace only.
@@ -135,6 +137,33 @@ async def unanswered(days: int = Query(kb_ask.RETENTION_DAYS, ge=1, le=kb_ask.RE
         raise HTTPException(status_code=403,
                             detail="Only the workspace owner can see unanswered questions.")
     return await kb_ask.unanswered(client_id, days)
+
+
+class SettingsIn(BaseModel):
+    summary_enabled: bool
+
+
+@router.get("/kb/ask/settings")
+async def get_ask_settings(client_id: str = Depends(require_tenant),
+                           p: Principal = Depends(resolve_principal)):
+    """The workspace's Ask the KB switches (today: the AI summary). Any member can read."""
+    return await kb_ask.get_settings(client_id)
+
+
+@router.put("/kb/ask/settings")
+async def put_ask_settings(body: SettingsIn, client_id: str = Depends(require_tenant),
+                           p: Principal = Depends(resolve_principal)):
+    """Turn the AI summary on or off for this workspace. Owner (or the API key, or the
+    superadmin acting as the workspace) — `may_configure_workspace`, the rule every workspace
+    setting follows. Off: Ask the KB calls no AI and returns the found passages."""
+    if not p.may_configure_workspace:
+        raise HTTPException(status_code=403,
+                            detail="Only the workspace owner can change this setting.")
+    out = await kb_ask.set_settings(client_id, summary_enabled=body.summary_enabled,
+                                    actor=p.audit_actor)
+    log.info("kb_ask summary %s for client=%s by %s",
+             "on" if body.summary_enabled else "off", client_id, p.audit_actor)
+    return out
 
 
 # ---- The workspace's Ask the KB key (KB tab → Ask the KB; superadmin acting as the workspace) ---

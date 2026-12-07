@@ -22,6 +22,11 @@ What was decided with the owner (2026-12-01) and must not drift:
     output budget below bounds one answer.
   * The question is stored masked for 30 days (cq-worker purges); the answer is not stored,
     and neither is the conversation — the caller sends the last few exchanges itself.
+  * **The AI summary is a per-workspace switch** (`kb_ask_settings.summary_enabled`, on by
+    default; the workspace owner flips it). Off: no model is called at all — the operator gets
+    the found passages themselves (`sources` with their `text`) and `done` has outcome
+    `passages`, no Reply, no steps. Search, masking, the question log and the limits are the
+    same; nothing that was written by an AI can reach a customer from this workspace.
 """
 from __future__ import annotations
 
@@ -58,7 +63,11 @@ MAX_TOKENS = 3_000
 WORKSPACE_PER_MINUTE = 60
 OPERATOR_PER_MINUTE = 20
 
-OUTCOMES = ("answered", "not_found", "conflict", "truncated", "error")
+OUTCOMES = ("answered", "not_found", "conflict", "truncated", "error", "passages")
+
+# With the AI summary off the passages ARE the answer, so more of them, and whole.
+PASSAGES_SHOWN = 5
+PASSAGE_CHARS = 1_500
 
 ASK_TOOL = {
     "name": "submit_kb_answer",
@@ -263,6 +272,60 @@ def _source(n: int, hit: dict) -> dict:
             "title": str(hit.get("title") or ""), "snippet": _snippet(hit.get("content") or "")}
 
 
+def _passage(content: str) -> str:
+    """The passage as written (its `§ section` context line included), cut at a line or a
+    word at PASSAGE_CHARS."""
+    text = (content or "").strip()
+    if len(text) <= PASSAGE_CHARS:
+        return text
+    cut = text[:PASSAGE_CHARS]
+    cut = cut.rsplit("\n", 1)[0] if "\n" in cut[PASSAGE_CHARS // 2:] else cut.rsplit(" ", 1)[0]
+    return cut.rstrip() + " …"
+
+
+def _passage_source(n: int, hit: dict) -> dict:
+    return {**_source(n, hit), "text": _passage(hit.get("content") or "")}
+
+
+# ---- the workspace's switch for the AI summary ----------------------------------------------------
+async def summary_enabled(client_id: str) -> bool:
+    """On unless the workspace turned it off. A read that fails answers on: asking would fail
+    on the same database a moment later anyway."""
+    try:
+        async with pool().acquire() as conn:
+            value = await conn.fetchval(
+                "SELECT summary_enabled FROM kb_ask_settings WHERE client_id = $1", client_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("kb_ask: summary switch not read (client=%s): %s", client_id, exc)
+        return True
+    return True if value is None else bool(value)
+
+
+async def get_settings(client_id: str) -> dict:
+    async with pool().acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT summary_enabled, updated_at, updated_by FROM kb_ask_settings "
+            "WHERE client_id = $1", client_id)
+    if row is None:
+        return {"summary_enabled": True, "updated_at": None, "updated_by": None}
+    return {"summary_enabled": bool(row["summary_enabled"]),
+            "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+            "updated_by": row["updated_by"]}
+
+
+async def set_settings(client_id: str, *, summary_enabled: bool, actor: str) -> dict:
+    async with pool().acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO kb_ask_settings (client_id, summary_enabled, updated_at, updated_by)
+            VALUES ($1, $2, now(), $3)
+            ON CONFLICT (client_id) DO UPDATE
+               SET summary_enabled = EXCLUDED.summary_enabled, updated_at = now(),
+                   updated_by = EXCLUDED.updated_by
+            """, client_id, bool(summary_enabled), actor)
+    return await get_settings(client_id)
+
+
 def _as_str_list(value) -> list[str]:
     if isinstance(value, str):
         value = [value]
@@ -319,19 +382,29 @@ async def run(ask: Ask) -> AsyncIterator[tuple[str, dict]]:
     history = _clean_history(ask.history)
     extra = [history[-1]["question"]] if history else None
 
-    r = await retrieval.retrieve_ranked(ask.client_id, question, top_k=TOP_K,
-                                        extra_queries=extra)
+    r, summary = await asyncio.gather(
+        retrieval.retrieve_ranked(ask.client_id, question, top_k=TOP_K, extra_queries=extra),
+        summary_enabled(ask.client_id))
     hits = r.get("hits") or []
     passages = hits[:CONTEXT_PASSAGES]
-    yield "sources", {"sources": [_source(i, h) for i, h in enumerate(passages[:SHOWN_SOURCES], 1)],
-                      "masked": masked}
+    if summary:
+        shown = [_source(i, h) for i, h in enumerate(passages[:SHOWN_SOURCES], 1)]
+    else:
+        shown = [_passage_source(i, h) for i, h in enumerate(passages[:PASSAGES_SHOWN], 1)]
+    yield "sources", {"sources": shown, "masked": masked}
 
     base = {"reply": "", "steps": [], "conflict_note": "", "sources_used": [],
-            "language": chat_prompts.script_locale(question)}
+            "language": chat_prompts.script_locale(question), "summary": summary}
     if not passages:
         result = {**base, "outcome": "not_found",
                   "reason": "kb_empty" if r.get("kb_present") is False else "no_match"}
         yield "done", await _finish(ask, question, result, [], started)
+        return
+    if not summary:
+        # No model call, no tokens: the found passages are the answer. They count as the
+        # sources the operator was shown, so a document's use is still visible in the log.
+        result = {**base, "outcome": "passages", "sources_used": list(range(1, len(shown) + 1))}
+        yield "done", await _finish(ask, question, result, passages, started)
         return
 
     api_key, model, chat_model = await _model(ask.client_id)
@@ -475,7 +548,7 @@ async def unanswered(client_id: str, days: int = RETENTION_DAYS) -> dict:
         totals = await conn.fetchrow(
             """
             SELECT count(*) AS total,
-                   count(*) FILTER (WHERE outcome = 'answered') AS answered,
+                   count(*) FILTER (WHERE outcome IN ('answered', 'passages')) AS answered,
                    count(*) FILTER (WHERE vote = -1) AS downvoted
               FROM kb_ask_questions
              WHERE client_id = $1 AND created_at >= now() - make_interval(days => $2)
@@ -491,7 +564,7 @@ async def unanswered(client_id: str, days: int = RETENTION_DAYS) -> dict:
                    count(*) FILTER (WHERE vote = -1) AS downvotes
               FROM kb_ask_questions
              WHERE client_id = $1 AND created_at >= now() - make_interval(days => $2)
-               AND (outcome <> 'answered' OR vote = -1)
+               AND (outcome NOT IN ('answered', 'passages') OR vote = -1)
              GROUP BY question_key
              ORDER BY count(*) DESC, max(created_at) DESC
              LIMIT 200

@@ -309,6 +309,14 @@ export const en: Dict = {
   'kb.fmt.get': 'Download',
   'kb.fmt.csv2.label': 'CSV (table)',
   'kb.fmt.ru': 'The samples are in English and Georgian; Russian text imports exactly the same way.',
+  'kb.ask.summary.heading': 'AI summary in Ask the KB',
+  'kb.ask.summary.lead': 'When an operator asks the knowledge base a question, AI can write a Reply for the customer and steps for the operator from the passages it found. Switch it off and no AI is used: the operator gets only the passages found in the knowledge base, and nothing written by AI reaches a customer.',
+  'kb.ask.summary.label': 'Write a Reply and Operator steps with AI',
+  'kb.ask.summary.state.on': 'On: operators get a Reply, Operator steps and the closest passages.',
+  'kb.ask.summary.state.off': 'Off: operators get only the passages found in the knowledge base. No AI is called and no tokens are used.',
+  'kb.ask.summary.on': 'AI summary is on.',
+  'kb.ask.summary.off': 'AI summary is off. Operators now get only the found passages.',
+  'kb.ask.summary.changed': 'Last changed {when} by {who}.',
 };
 
 export const ka: Dict = {
@@ -602,6 +610,14 @@ export const ka: Dict = {
   'kb.fmt.get': 'ჩამოტვირთვა',
   'kb.fmt.csv2.label': 'CSV (ცხრილი)',
   'kb.fmt.ru': 'ნიმუშები ინგლისურ და ქართულ ენაზეა; რუსული ტექსტი ზუსტად ასევე შემოდის.',
+  'kb.ask.summary.heading': 'AI შეჯამება „ჰკითხე ცოდნის ბაზას“-ში',
+  'kb.ask.summary.lead': 'როცა ოპერატორი ცოდნის ბაზას კითხვას უსვამს, AI-ს შეუძლია ნაპოვნი ნაწყვეტებიდან დაწეროს პასუხი მომხმარებლისთვის და ნაბიჯები ოპერატორისთვის. გამორთვის შემდეგ AI არ გამოიყენება: ოპერატორი მხოლოდ ცოდნის ბაზაში ნაპოვნ ნაწყვეტებს იღებს და AI-ს დაწერილი არაფერი აღწევს მომხმარებლამდე.',
+  'kb.ask.summary.label': 'პასუხისა და ოპერატორის ნაბიჯების AI-ით წერა',
+  'kb.ask.summary.state.on': 'ჩართულია: ოპერატორი იღებს პასუხს, ოპერატორის ნაბიჯებს და უახლოეს ნაწყვეტებს.',
+  'kb.ask.summary.state.off': 'გამორთულია: ოპერატორი იღებს მხოლოდ ცოდნის ბაზაში ნაპოვნ ნაწყვეტებს. AI არ გამოიძახება და ტოკენები არ იხარჯება.',
+  'kb.ask.summary.on': 'AI შეჯამება ჩართულია.',
+  'kb.ask.summary.off': 'AI შეჯამება გამორთულია. ოპერატორები ახლა მხოლოდ ნაპოვნ ნაწყვეტებს იღებენ.',
+  'kb.ask.summary.changed': 'ბოლო ცვლილება: {when}, ცვლილება შეიტანა: {who}.',
 };
 
 export const ru: Dict = {
@@ -895,4 +911,12 @@ export const ru: Dict = {
   'kb.fmt.get': 'Скачать',
   'kb.fmt.csv2.label': 'CSV (таблица)',
   'kb.fmt.ru': 'Образцы на английском и грузинском языках; русский текст импортируется точно так же.',
+  'kb.ask.summary.heading': 'ИИ-сводка в «Спросить базу знаний»',
+  'kb.ask.summary.lead': 'Когда оператор задаёт вопрос базе знаний, ИИ может по найденным фрагментам написать ответ для клиента и шаги для оператора. Если выключить, ИИ не используется: оператор получает только найденные в базе знаний фрагменты, и ничего, написанного ИИ, не доходит до клиента.',
+  'kb.ask.summary.label': 'Писать ответ и шаги оператора с помощью ИИ',
+  'kb.ask.summary.state.on': 'Включено: оператор получает ответ, шаги оператора и ближайшие фрагменты.',
+  'kb.ask.summary.state.off': 'Выключено: оператор получает только найденные в базе знаний фрагменты. ИИ не вызывается, токены не тратятся.',
+  'kb.ask.summary.on': 'ИИ-сводка включена.',
+  'kb.ask.summary.off': 'ИИ-сводка выключена. Теперь операторы получают только найденные фрагменты.',
+  'kb.ask.summary.changed': 'Изменено {when}, кем: {who}.',
 };

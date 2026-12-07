@@ -12,6 +12,10 @@ workspace's knowledge base:
 
 CQ answers only from the knowledge base. Nothing found → "not found", and no AI cost.
 
+The **Reply** and the **Operator steps** are the *AI summary*. The workspace owner can switch it
+off (KB tab → Ask the KB → AI summary). Then no AI is called and the operator gets only the found
+passages — see §2.4. `done.summary` tells which one you got.
+
 ## 1. Who calls CQ
 
 Your **server** calls CQ. The operator's browser talks only to your server. The CQ key must never
@@ -115,10 +119,35 @@ The `done` object plus `sources`. Simpler, but the operator waits for the whole 
 | outcome | show |
 |---|---|
 | `answered` | Reply (with a **Copy** button), steps, sources |
+| `passages` | The AI summary is switched off for this workspace (`done.summary` is `false`): no Reply, no steps. Show `sources[].text` — the found passages — see §2.4 |
 | `not_found` | "Not found in the knowledge base" + the closest sources (if any). `reason`: `no_match` or `kb_empty` |
 | `conflict` | No Reply. Show `steps` and `conflict_note`: two documents disagree — check with a supervisor |
 | `truncated` | The Reply so far, marked as cut off |
 | `error` | "Try again". `reason`: `llm_error` or `llm_busy` |
+
+### 2.4 The AI summary is off (`done.summary: false`)
+
+The workspace owner can turn the AI summary off. Then CQ calls **no AI**: there is no `reply`
+event, no waiting, no tokens. The events are only:
+
+```
+event: sources
+data: {"sources":[{"n":1,"document_id":"…","title":"ქვითრის პროცედურა","snippet":"…",
+                    "text":"§ 5. … the whole passage …"}],"masked":0}
+
+event: done
+data: {"id":"…","outcome":"passages","summary":false,"reply":"","steps":[],
+       "sources_used":[1,2,3],"language":"ka","latency_ms":420}
+```
+
+* Up to **5** sources, each with `text`: the passage as written in the knowledge base (cut at
+  1,500 characters), with its `§ section` line first when it has one. `snippet` is still there.
+* Show the passages instead of the Reply: title, then `text`. There is **nothing to Copy** as a
+  Reply; the operator reads and writes their own words. No Operator steps and no conflict check.
+* Nothing found is still `not_found`. 👍/👎 and `copied` work as before.
+* `done.summary` is `true` when the AI summary is on (the normal case), so a client does not
+  have to guess: branch on `done.summary` (or on `outcome === "passages"`).
+* The owner can switch it back on at any time; the next question uses the new setting.
 
 ## 3. Feedback: `POST /api/v1/ask/{id}/feedback`
 

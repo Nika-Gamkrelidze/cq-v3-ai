@@ -62,6 +62,12 @@ The part of an Ask the KB answer written for the customer: in the customer's lan
 as the answer needs, ready to paste into a chat or read aloud on a call.
 _Avoid_: Draft (drafts belong to the Copilot), response, answer text
 
+**AI summary**:
+The Reply and the Operator steps of an Ask the KB answer, written by AI from the passages the
+search found. A workspace owner can switch it off; the operator then gets only the found passages,
+no AI is called, and nothing an AI wrote can reach a customer.
+_Avoid_: Summarisation, answer generation
+
 **Operator steps**:
 The part of an Ask the KB answer that tells the operator what to do; never sent to the customer.
 _Avoid_: Internal note, instructions

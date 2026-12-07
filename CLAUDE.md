@@ -306,6 +306,16 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   called by both the public bot and the test chat — keep it that way, or the test lies.
   `allow_all_links` (setting, default false; "Keep every link Briano sends") keeps every
   http(s) link whatever the host; javascript:/mailto:/credentials/images still go.
+  `handoff_mode` (setting, default `cq`; "Who hands the chat to a person"): `cq` = CQ's
+  "talk to a person" words, `commitment_policy` AND the engine's listed phrases/tools hand
+  over; `engine` = only the engine's listed `handoff_phrases` / `handoff_tools` do — step 3 of
+  `run_answer` is skipped (Briano gets "I want a person" too) and figures/promises are sent
+  without a hand-over (`chat_engine.engine_decides`). An engine failure or an empty reply still
+  hands over under both: the customer would otherwise get nothing. The owner chose this for
+  GPI on 2026-12-04 ("we don't hand over until Briano says that"); on that day Briano's agent
+  had only a `rag_info` tool and told customers who asked for a person to call the hotline,
+  so until Briano gets a hand-over signal, an `engine` workspace reaches a person only on a
+  Briano failure.
   While Briano is the saved engine, the BOT tab folds CQ's own answer settings (persona,
   refusal, retrieval, answer policy, hours, off-topic) into a closed section and keeps what
   CQ still applies to Briano (greeting — CQ Chat shows it when a chat opens — languages,
@@ -343,6 +353,13 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   keep two values): `chat_credentials.resolve` then uses `_RESOLVE_SOLE_SQL` — the same joins,
   scopes exactly `{kb:ask}`, exactly one active grant — and the client id still comes from the
   grant row. A chat-bot key, or an Ask key granted a second workspace, still 401s without it.
+  **The AI summary is a per-workspace switch** (2026-12-07; `kb_ask_settings.summary_enabled`,
+  default on; `GET/PUT /kb/ask/settings` — any member reads, the owner / API key / superadmin
+  acting as the workspace changes it; card `kb/AskSummary.tsx` in the KB tab's Ask the KB
+  section). Off: `kb_ask.run` calls NO model and sends `sources` (up to 5, each with the whole
+  passage in `text`) then `done` with `outcome: "passages"`, `summary: false`, no Reply, no
+  steps (the owner's choice: "only the found passages"). Nothing found is still `not_found`.
+  `passages` counts as answered on the Unanswered list. Every `done` now carries `summary`.
   **The Reply streams only because the tool is sent with `eager_input_streaming`**
   (`llm_anthropic.call_tool`, only when a caller passes `on_json`). Without it Anthropic holds
   each tool parameter back until it is whole: the first real question (2026-12-02, Haiku 4.5,
@@ -1004,7 +1021,8 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   `celery: true, socket: true` = the WebSocket flow CQ uses; leave them. Findings for
   Briano/GPI: two different hotline numbers in answers, a typo in the greeting, Markdown
   (`**bold**`, `[text](url)`) whose rendering per channel is unchecked. The owner asked to keep
-  every Briano link (→ `allow_all_links`) and for the test chat + folded settings (§3).
+  every Briano link (→ `allow_all_links`) and for the test chat + folded settings (§3), then
+  that only Briano hands chats to a person (→ `handoff_mode: engine`, §3).
   **Not done:** the commitment policy for prices (default `handoff`), a full test through the
   CQ Chat widget in a test tenant, a price row for `briano`.
 - **2026-12-01 — Ask the KB, CQ side.** The owner asked for an endpoint per workspace so

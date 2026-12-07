@@ -332,3 +332,95 @@ def test_only_the_superadmin_manages_the_access_key(api, seed):
     assert api.post("/kb/ask/access/stop-old", headers=owner).status_code == 403
     # ...and neither may a chat connection.
     assert api.get("/kb/ask/access", headers=_cq(seed)).status_code in (401, 403)
+
+
+# ---- the workspace's switch for the AI summary (2026-12-07) ---------------------------------------
+@pytest.fixture
+def summary_off(monkeypatch):
+    async def off(client_id):
+        return False
+    monkeypatch.setattr(kb_ask, "summary_enabled", off)
+
+
+@pytest.mark.asyncio
+async def test_summary_off_calls_no_model_and_returns_the_passages_themselves(offline, summary_off,
+                                                                              monkeypatch):
+    async def boom(**kw):
+        raise AssertionError("the AI was called with the summary switched off")
+    monkeypatch.setattr(kb_ask.llm, "call_tool", boom)
+    ev = await _events(kb_ask.Ask(client_id="c", question="ვის ეძლევა ცნობა?"))
+    assert [n for n, _ in ev] == ["sources", "done"]
+    first = ev[0][1]["sources"][0]
+    assert first["title"] == "ქვითრის პროცედურა" and first["n"] == 1
+    assert "გაიცემა მხოლოდ გადამხდელზე" in first["text"]            # the whole passage
+    assert first["text"].startswith("§ 5.")                          # its section line kept
+    done = ev[-1][1]
+    assert done["outcome"] == "passages" and done["summary"] is False
+    assert done["reply"] == "" and done["steps"] == [] and done["sources_used"] == [1]
+    assert done.get("first_reply_ms") is None
+
+
+@pytest.mark.asyncio
+async def test_summary_off_with_nothing_found_is_still_not_found(offline, summary_off, monkeypatch):
+    offline["hits"] = []
+    ev = await _events(kb_ask.Ask(client_id="c", question="რამდენია ტარიფი?"))
+    assert ev[-1][1]["outcome"] == "not_found" and ev[-1][1]["summary"] is False
+
+
+@pytest.mark.asyncio
+async def test_summary_on_is_unchanged_and_says_so(offline, monkeypatch):
+    answer = {"language": "ka", "found": True, "conflict": False, "reply": "კი.", "steps": [],
+              "conflict_note": "", "sources": [1]}
+
+    async def fake_call_tool(**kw):
+        return answer
+    monkeypatch.setattr(kb_ask.llm, "call_tool", fake_call_tool)
+    ev = await _events(kb_ask.Ask(client_id="c", question="ვის ეძლევა ცნობა?"))
+    assert ev[-1][1]["summary"] is True and ev[-1][1]["outcome"] == "answered"
+    assert "text" not in ev[0][1]["sources"][0]                      # snippets only, as before
+
+
+def test_a_long_passage_is_cut_at_a_line_not_in_the_middle_of_a_word():
+    line = "ნაბიჯი " * 20
+    content = "\n".join([f"{i}. {line}" for i in range(40)])
+    cut = kb_ask._passage(content)
+    assert len(cut) <= kb_ask.PASSAGE_CHARS + 2 and cut.endswith(" …")
+    assert cut[:-2].rstrip().endswith("ნაბიჯი")
+    assert kb_ask._passage("მოკლე ტექსტი") == "მოკლე ტექსტი"
+
+
+def test_the_summary_switch_is_the_owner_s_and_per_workspace(api, seed, monkeypatch):
+    a, b = {"X-API-Key": seed["a"]["api_key"]}, {"X-API-Key": seed["b"]["api_key"]}
+    assert api.get("/kb/ask/settings", headers=a).json()["summary_enabled"] is True
+    assert api.put("/kb/ask/settings", json={"summary_enabled": False}).status_code in (401, 403)
+    # A chat connection (the contact-centre server) cannot change the workspace's switch.
+    assert api.put("/kb/ask/settings", headers=_cq(seed),
+                   json={"summary_enabled": False}).status_code in (401, 403)
+    assert api.put("/kb/ask/settings", headers=a, json={"summary_enabled": "maybe"}).status_code == 422
+    try:
+        r = api.put("/kb/ask/settings", headers=a, json={"summary_enabled": False})
+        assert r.status_code == 200 and r.json()["summary_enabled"] is False
+        assert r.json()["updated_by"]
+        assert api.get("/kb/ask/settings", headers=a).json()["summary_enabled"] is False
+        assert api.get("/kb/ask/settings", headers=b).json()["summary_enabled"] is True
+
+        from app.services import llm
+
+        async def boom(**kw):
+            raise AssertionError("the AI was called with the summary switched off")
+        monkeypatch.setattr(llm, "call_tool", boom)
+        unique = f"{seed['A_MARK']} summary switched off {uuid.uuid4().hex[:6]}"
+        r = api.post("/v1/ask", headers=_cq(seed), json={"question": unique, "stream": False})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["outcome"] == "passages" and body["summary"] is False and body["reply"] == ""
+        assert body["sources"] and all("text" in s for s in body["sources"])
+        assert any(seed["A_MARK"] in s["text"] for s in body["sources"])
+        assert all(seed["B_MARK"] not in s["text"] for s in body["sources"])
+        # A question answered with passages is not "unanswered".
+        listed = api.get("/kb/ask/unanswered", headers=a).json()
+        assert listed["answered"] >= 1
+        assert all(unique.lower() not in x["question"].lower() for x in listed["items"])
+    finally:
+        api.put("/kb/ask/settings", headers=a, json={"summary_enabled": True})
+    assert api.get("/kb/ask/settings", headers=a).json()["summary_enabled"] is True

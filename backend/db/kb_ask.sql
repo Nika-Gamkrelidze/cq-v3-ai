@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS kb_ask_questions (
     -- Lower-cased, whitespace-collapsed question: groups repeats on the Unanswered list.
     question_key     text NOT NULL,
     language         text NULL,
-    -- answered | not_found | conflict | truncated | error
+    -- answered | not_found | conflict | truncated | error | passages (AI summary switched off)
     outcome          text NOT NULL,
     source_documents uuid[] NOT NULL DEFAULT '{}',
     vote             smallint NULL CHECK (vote IN (-1, 1)),
@@ -38,3 +38,13 @@ CREATE INDEX IF NOT EXISTS kb_ask_questions_created
 -- the "very fast" requirement is about. NULL when no Reply was streamed (not found, conflict,
 -- an error, or a provider that sends the answer in one piece).
 ALTER TABLE kb_ask_questions ADD COLUMN IF NOT EXISTS first_reply_ms integer NULL;
+
+-- The workspace's switch for the AI summary (2026-12-07; services/kb_ask.py, KB tab → Ask the KB).
+-- No row = on. Off: Ask the KB calls no model and returns the found passages themselves
+-- (outcome 'passages'), so nothing an AI wrote reaches a customer from this workspace.
+CREATE TABLE IF NOT EXISTS kb_ask_settings (
+    client_id       uuid PRIMARY KEY REFERENCES clients(id) ON DELETE CASCADE,
+    summary_enabled boolean NOT NULL DEFAULT true,
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    updated_by      text NULL
+);
