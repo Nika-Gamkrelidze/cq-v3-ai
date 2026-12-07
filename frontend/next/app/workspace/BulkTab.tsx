@@ -70,6 +70,9 @@ export function BulkTab({ on, gen }: { on: boolean; gen: number }) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
   const [result, setResult] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
+  // How long the audio of a bulk-analysed call is kept (0 = forever); results always stay.
+  const [audioDays, setAudioDays] = useState('');
+  const [savedDays, setSavedDays] = useState<number | null>(null);
 
   const loadDetail = useCallback(async (id: string) => {
     const d = await ws.json<Run>(`/bulk/${id}`);
@@ -87,6 +90,25 @@ export function BulkTab({ on, gen }: { on: boolean; gen: number }) {
   }, [ws, open, loadDetail]);
 
   useEffect(() => { if (on && ws.ready) void load(); }, [on, gen, ws.ready, load]);
+
+  useEffect(() => {
+    if (!on || !ws.ready) return;
+    void (async () => {
+      const r = await ws.json<{ audio_days: number }>('/bulk/settings');
+      if (r === STALE || !r || typeof r !== 'object') return;
+      setSavedDays(r.audio_days);
+      setAudioDays(String(r.audio_days));
+    })();
+  }, [on, gen, ws.ready, ws]);
+
+  const saveDays = async () => {
+    const n = parseInt(audioDays, 10);
+    const r = await ws.send<{ audio_days: number }>('PUT', '/bulk/settings',
+      { audio_days: Number.isFinite(n) ? n : -1 });
+    if (!r.ok) { toast(r.error, 'err'); return; }
+    if (r.data) { setSavedDays(r.data.audio_days); setAudioDays(String(r.data.audio_days)); }
+    toast(t('bk.audio.saved'), 'ok');
+  };
 
   const active = (runs || []).some(r => r.status === 'open' || r.status === 'running');
   usePoll(() => { if (on && ws.ready && active) void load(); }, POLL_MS, [on, ws.ready, active, load]);
@@ -283,6 +305,23 @@ export function BulkTab({ on, gen }: { on: boolean; gen: number }) {
                     </table>
                   </div>
                 )}
+        </div>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>{t('bk.audio.title')}</h3>
+        <div className="hint" style={{ marginTop: 0 }}>{t('bk.audio.hint')}</div>
+        <div className="inline" style={{ gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+          <input type="number" min={0} max={3650} value={audioDays} style={{ width: 120 }}
+                 disabled={!ws.canConfigure || savedDays === null} aria-label={t('bk.audio.title')}
+                 onChange={e => setAudioDays(e.target.value)} />
+          <span>{t('bk.audio.days')}</span>
+          {ws.canConfigure ? (
+            <button type="button" className="ghost" disabled={savedDays === null
+              || String(savedDays) === audioDays} onClick={() => void saveDays()}>
+              {t('btn.save')}
+            </button>
+          ) : null}
         </div>
       </div>
     </>

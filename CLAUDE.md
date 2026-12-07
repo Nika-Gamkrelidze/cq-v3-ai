@@ -385,6 +385,29 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   `ai_prices.batch_discount_pct` (default 50, editable in *Prices & markup*) comes off the
   token cost of a batch call in `usage_price`. The worker caps its own embedding calls
   (`embeddings.limit_concurrency(4)`): a returning batch can wake hundreds of fact-checks.
+- **Call reports, embedded in a tenant's own app** (2026-12-08; `services/call_meta.py`,
+  `services/reports.py`, `services/report_auth.py`, `routers/reports.py`, `db/reports.sql`, page
+  `frontend/next/app/embed/report/`; contract **`docs/REPORTS.md`**). A tenant's SERVER sends
+  call metadata — operator, queue, direction, start time, duration, and ANY other field (CRM
+  included) in `fields`, stored exactly as sent (owner's decision: no masking) — with
+  `POST /v1/calls/meta` (≤ 1,000 calls, upsert by `external_ref`: a sent standard field
+  replaces, `fields` merges, null deletes) and/or as the `meta` form field of a bulk file. Rows
+  live in `call_meta` and point at the newest analysed recording (`job_id`, linked from
+  `bulk_items` or `audio_jobs.external_ref` whatever the order). The report is an iframe:
+  `POST /v1/reports/links` (workspace API key) answers `…/embed/report#t=<ticket>`; the page
+  swaps the one-time ticket (60 s, single use via `report_link_uses`) for a read-only session
+  (`X-Report-Token`, 1 h, renewed up to 12 h) and refuses a parent site other than
+  `parent_origin`. Report tokens are signed with a key DERIVED from `JWT_SECRET` for this purpose
+  only, so `auth.verify_token` never accepts one and `/reports/*` accepts nothing else. Views:
+  overview, operators, queues, any metadata field with ≤ 50 short values, daily trend, calls,
+  one call (metadata, scorecard, tone, fact-check, transcript, audio via a per-call token), CSV.
+  Dates are `call_started_at` (else the upload) in Tbilisi time; "weak" = below the link's
+  `weak_below` (default 70); "rude" = agent tone impolite/rude/aggressive. Supervisors only, in
+  tenant projects only (no CQ workspace tab — owner's decision). Bulk files now keep their audio
+  for the workspace's `bulk_settings.audio_days` (default 90, 0 = forever; Bulk tab), replacing
+  the global Storage deadline (`retention_days`, default 30) that every other recording gets.
+  Do not undo: a FULL JOIN needs plain equality (`COALESCE(k, chr(1))`), `IS NOT DISTINCT FROM`
+  is refused by Postgres there.
 - **KB curation loop** (`routers/curation.py`, `services/curation/{miner,cluster,propose,apply,
   runner}.py`, `db/curation.sql`, run by `cq-worker`): nightly, per tenant (staggered 02:00–05:00
   UTC), chat turns + call transcripts are mined → clustered → turned into KB **add / update /
@@ -1052,6 +1075,16 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   24 h) and Now, the customer's bill follows our cost with the usual markup, the same units per
   check. Built as §3 describes. **Not done:** batch mode for OpenAI / Gemini; the voice half of
   tone in bulk; no run has gone through a real Anthropic batch yet (tests use a fake provider).
+- **2026-12-08 — call reports for tenant projects (first: IRAO).** The owner asked for one
+  report page embedded in IRAO and every other tenant's project, with call metadata sent in
+  bulk. Decided in a grilling session: supervisors only; iframe + one-time link; embedded only;
+  ALL metadata incl. CRM, stored as sent; IRAO's nightly job sends yesterday's full day
+  (metadata of every call + audio of a sample: every Nth call per operator, each operator at
+  least once); checks semantic + score; bulk audio kept 90 days; go-live with a pilot (3 calls
+  Now, 20 Economy) before the nightly job is switched on. Built as §3 describes; the IRAO side
+  (metadata bulk, sampling, the iframe page, its deploy) was delegated to the Irao session.
+  **Not done:** the CRM comparison (AI-filled CRM vs the operator's own CRM fields — both are
+  now stored); operator access; reports for CQ's own workspace page.
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.

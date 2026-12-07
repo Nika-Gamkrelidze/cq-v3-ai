@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from . import db
 from .routers import (admin, ai_admin, ai_tenant, analyze, auth, bulk, calls, chat, chat_config,
                      convert, crm, curation, kb, kb_admin, kb_ask, noc_history as noc_history_router,
-                     partner, recordings, scoring, sentiment, tenants,
+                     partner, recordings, reports, scoring, sentiment, tenants,
                      transcription as transcription_router, tts, usage_admin)
 from .config import settings
 from .services import ai_registry, ai_resolve, analysis, settings_store
@@ -341,6 +341,9 @@ app.include_router(crm.router)
 # Bulk analysis: /bulk/* — many recordings, the same checks, optionally at the provider's batch
 # price (docs/BULK_ANALYSIS.md). Also under /v1 below: a workspace API key runs it the same way.
 app.include_router(bulk.router)
+# Call reports: /v1/calls/meta (metadata in), /v1/reports/links (a one-time link for a tenant's
+# iframe), /reports/* (the embedded report, read-only, its own session) — docs/REPORTS.md.
+app.include_router(reports.router)
 # AI provider registry: /admin/ai/* (connections, assignments, catalog — superadmin) and
 # /ai/config (the workspace's own keys — owner). Root only, like the other settings routers.
 app.include_router(ai_admin.router)

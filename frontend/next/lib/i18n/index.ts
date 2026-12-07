@@ -35,6 +35,7 @@
      features/analysis.ts   an. fc. sn. stt. hist.
      features/bot.ts        bot.
      features/bulkAnalysis.ts   bk.
+     features/reports.ts        rep.
      features/convert.ts    cv.
      features/crm.ts        crm.
      features/curation.ts   cur.
@@ -74,6 +75,7 @@ import * as ai from './features/ai';
 import * as analysis from './features/analysis';
 import * as bot from './features/bot';
 import * as bulkAnalysis from './features/bulkAnalysis';
+import * as reports from './features/reports';
 import * as convert from './features/convert';
 import * as crm from './features/crm';
 import * as curation from './features/curation';
@@ -106,7 +108,8 @@ export type Dict = Record<string, string>;
 
 const MODULES: Record<Lang, Dict>[] = [
   chrome,
-  ai, analysis, bot, bulkAnalysis, convert, crm, curation, editor, kb, retrieval, scoring, sentimentTab, timeline,
+  ai, analysis, bot, bulkAnalysis, convert, crm, curation, editor, kb, reports, retrieval, scoring, sentimentTab,
+  timeline,
   transcription,
   tts, workbench,
   account, aicfg, consolePage, copilot, engine, home, noc, nocHistory, usage, usageLists, usageMoney,

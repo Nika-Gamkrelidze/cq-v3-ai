@@ -169,6 +169,9 @@ async def run_startup_migrations() -> list[str]:
         await _apply(conn, "llm_batch.sql")
         # bulk.sql: bulk analysis runs and their files. After analyzer.sql (audio_jobs).
         await _apply(conn, "bulk.sql")
+        # reports.sql: call metadata, one-time report links, bulk audio retention. After
+        # analyzer.sql (audio_jobs) and bulk.sql.
+        await _apply(conn, "reports.sql")
         # pricing.sql: the price list, the billing markup, and each call's cost stored on
         # llm_usage by trigger. LAST, always: its costing function takes the llm_usage row
         # type, so every column it reads must already exist.

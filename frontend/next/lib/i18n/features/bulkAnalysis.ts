@@ -66,6 +66,10 @@ export const en: Dict = {
   'bk.batch': 'AI requests waiting in the batch: {n}. Economy results usually arrive within an hour.',
   'bk.open': 'Open',
   'bk.unnamed': 'Bulk analysis',
+  'bk.audio.title': 'Keep the audio',
+  'bk.audio.days': 'days (0 = forever)',
+  'bk.audio.hint': 'How long CQ keeps the audio file of a call analysed in bulk. After that only the file is deleted: the transcript, the scores and the data of the call stay in the reports. Applies to files added from now on.',
+  'bk.audio.saved': 'Saved.',
 };
 
 export const ka: Dict = {
@@ -131,6 +135,10 @@ export const ka: Dict = {
   'bk.batch': 'პაკეტში მოლოდინში მყოფი AI მოთხოვნები: {n}. ეკონომიური რეჟიმის შედეგები ჩვეულებრივ ერთ საათში მოდის.',
   'bk.open': 'გახსნა',
   'bk.unnamed': 'მასობრივი ანალიზი',
+  'bk.audio.title': 'ჩანაწერის შენახვა',
+  'bk.audio.days': 'დღე (0 = სამუდამოდ)',
+  'bk.audio.hint': 'რამდენ ხანს ინახავს CQ ჯგუფურად გაანალიზებული ზარის აუდიოფაილს. ამის შემდეგ იშლება მხოლოდ ფაილი: ტრანსკრიპტი, ქულები და ზარის მონაცემები ანგარიშებში რჩება. ვრცელდება ამიერიდან დამატებულ ფაილებზე.',
+  'bk.audio.saved': 'შენახულია.',
 };
 
 export const ru: Dict = {
@@ -196,4 +204,8 @@ export const ru: Dict = {
   'bk.batch': 'Запросов ИИ в пакете: {n}. Результаты в режиме «Эконом» обычно приходят в течение часа.',
   'bk.open': 'Открыть',
   'bk.unnamed': 'Пакетный анализ',
+  'bk.audio.title': 'Хранить запись',
+  'bk.audio.days': 'дней (0 = всегда)',
+  'bk.audio.hint': 'Сколько CQ хранит аудиофайл звонка, проанализированного в пакете. Потом удаляется только файл: расшифровка, оценки и данные звонка остаются в отчётах. Действует для файлов, добавленных с этого момента.',
+  'bk.audio.saved': 'Сохранено.',
 };

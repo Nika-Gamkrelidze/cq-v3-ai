@@ -6,6 +6,12 @@
   POST /bulk/{id}/cancel         stop: files not yet transcribed are not started
   GET  /bulk                     the workspace's runs, newest first, with counts
   GET  /bulk/{id}                one run with every file and each check's state
+  GET  /bulk/settings            how long the audio of bulk-analysed calls is kept (any member)
+  PUT  /bulk/settings            change it (owner / API key / superadmin acting as the workspace)
+
+A file may carry `meta` (form field, JSON): the call's metadata for the reports
+(services/call_meta.py, docs/REPORTS.md §2). Bad metadata never refuses the file: the item says
+`meta_error`.
 
 Workspace principals only (owner, member, API key, the operator acting as the workspace). The
 same routes are mounted under /v1 for the partner API (main.py): a server holding the workspace's
@@ -37,6 +43,27 @@ async def _actor(principal: Principal) -> str | None:
     return await _actor_name(principal)
 
 
+class SettingsBody(BaseModel):
+    audio_days: int
+
+
+# Before /bulk/{run_id}: "settings" is not a run id.
+@router.get("/bulk/settings")
+async def get_settings(principal: Principal = Depends(_workspace)):
+    return await bulk.get_settings(principal.client_id)
+
+
+@router.put("/bulk/settings")
+async def put_settings(body: SettingsBody, principal: Principal = Depends(_workspace)):
+    if not principal.may_configure_workspace:
+        raise HTTPException(status_code=403, detail="Only the workspace owner can change this.")
+    try:
+        return await bulk.set_settings(principal.client_id, audio_days=body.audio_days,
+                                       actor=principal.audit_actor)
+    except bulk.BulkError as exc:
+        raise _http(exc) from exc
+
+
 class RunBody(BaseModel):
     mode: str
     checks: list[str]
@@ -56,12 +83,14 @@ async def create_run(body: RunBody, principal: Principal = Depends(_workspace)):
 @router.post("/bulk/{run_id}/files", status_code=201)
 async def add_file(run_id: str, file: UploadFile = File(...),
                    external_ref: str | None = Form(default=None),
+                   meta: str | None = Form(default=None),
                    principal: Principal = Depends(_workspace)):
     data = await file.read()
     try:
         return await bulk.add_file(principal, run_id, filename=file.filename,
                                    content_type=file.content_type, data=data,
-                                   actor=await _actor(principal), external_ref=external_ref)
+                                   actor=await _actor(principal), external_ref=external_ref,
+                                   meta=meta)
     except bulk.BulkError as exc:
         raise _http(exc) from exc
 

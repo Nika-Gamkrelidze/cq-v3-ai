@@ -82,6 +82,15 @@ same key: the recording (`GET /recordings/{job_id}` — transcript, `kb_check`, 
 `checks.summary.summary_id`) and its CRM draft (`GET /recordings/{job_id}/crm`, id in
 `checks.crm.crm_result_id`).
 
+**Metadata and reports (2026-12-08).** `POST /bulk/{id}/files` also takes `meta` — the call's
+metadata as a JSON object (operator, queue, direction, start time, duration, `fields`); bad
+metadata never refuses the file (the item carries `meta_error`). Stored in `call_meta` for the
+embedded report, `docs/REPORTS.md`.
+
+**Audio keeping.** A bulk file's audio is kept for the workspace's `audio_days`
+(`GET/PUT /bulk/settings`, Bulk tab; default 90, 0 = forever; owner changes it), not the global
+Storage setting. After that only the file goes; transcripts, scores and metadata stay.
+
 ## Statuses
 
 * A file's recording waits as **`waiting`** until the worker reaches it. Never `queued`,

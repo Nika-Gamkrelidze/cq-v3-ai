@@ -173,6 +173,15 @@ curl -s $BASE/v1/bulk/$RUN -H "X-API-Key: $KEY"
 
 ---
 
+### Call metadata and the embedded report
+For reports in your own application (operators, queues, scores, any CRM field):
+`POST /v1/calls/meta` sends the metadata of up to 1,000 calls at once (also calls CQ does not
+analyse), `POST /v1/bulk/{id}/files` takes the same object as a `meta` form field, and
+`POST /v1/reports/links` returns a one-time link for an iframe of the report. Full contract,
+examples and the iframe snippet: **`docs/REPORTS.md`**.
+
+---
+
 ## Async lifecycle
 
 ```bash

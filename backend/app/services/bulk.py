@@ -29,7 +29,8 @@ import logging
 import uuid
 
 from ..db import pool
-from . import (analysis, attribution, crm_extract, crm_store, factcheck, limits, llm_batch,
+from . import (analysis, attribution, call_meta, crm_extract, crm_store, factcheck, limits,
+               llm_batch,
                media, scoring, scoring_store, semantic, sentiment_config, settings_store,
                transcription, voice)
 from .auth import Principal
@@ -116,9 +117,11 @@ async def create_run(principal: Principal, *, mode: str, checks: list[str], name
 
 async def add_file(principal: Principal, run_id: str, *, filename: str | None,
                    content_type: str | None, data: bytes, actor: str | None,
-                   external_ref: str | None = None) -> dict:
+                   external_ref: str | None = None, meta: str | None = None) -> dict:
     """Store one file of an open run as a recording, paying its units now: one for the upload
-    and one per check — what the same work costs from the workbench."""
+    and one per check — what the same work costs from the workbench. `meta` (JSON text) is the
+    call's metadata for the reports; bad metadata is reported on the item, never refuses the file.
+    The audio is kept for the workspace's `audio_days` (bulk_settings); the results stay."""
     if not data:
         raise BulkError(400, "Empty upload.")
     if len(data) > MAX_BYTES:
@@ -154,7 +157,63 @@ async def add_file(principal: Principal, run_id: str, *, filename: str | None,
                VALUES ($1, $2, $3::uuid, $4, $5, $6) RETURNING *""",
             run["id"], principal.client_id, job_id, filename, len(data),
             (external_ref or "").strip()[:200] or None)
-    return _item_view(item)
+        days = await conn.fetchval(
+            "SELECT audio_days FROM bulk_settings WHERE client_id = $1", principal.client_id)
+        days = DEFAULT_AUDIO_DAYS if days is None else int(days)
+        # Replaces the global Storage deadline create_job wrote: a bulk file follows the
+        # workspace's own setting (0 = forever).
+        await conn.execute(
+            "UPDATE audio_jobs SET purge_after = CASE WHEN $3 > 0 "
+            "THEN now() + make_interval(days => $3) END "
+            "WHERE id = $1::uuid AND client_id = $2", job_id, principal.client_id, days)
+    try:
+        parsed = call_meta.parse_form_meta(meta)
+        meta_error = None
+    except call_meta.MetaError as exc:
+        parsed, meta_error = None, str(exc)
+    try:
+        meta_error = await call_meta.attach(str(principal.client_id), item["external_ref"],
+                                            parsed, str(job_id)) or meta_error
+    except Exception as exc:  # noqa: BLE001 — the file is stored and paid; metadata can be re-sent
+        log.warning("bulk: metadata not stored for job %s: %s", job_id, exc)
+        meta_error = "metadata could not be stored; send it again with POST /v1/calls/meta"
+    out = _item_view(item)
+    if meta_error:
+        out["meta_error"] = meta_error
+    return out
+
+
+# ---- settings: how long the audio of a bulk-analysed call is kept ----------------------------------
+DEFAULT_AUDIO_DAYS = 90          # decided 2026-12-07; transcripts, scores and metadata stay
+MIN_AUDIO_DAYS = 7               # below a week an Economy run (up to 24 h) could lose its file
+MAX_AUDIO_DAYS = 3650
+
+
+async def get_settings(client_id: str) -> dict:
+    async with pool().acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT audio_days, updated_at, updated_by FROM bulk_settings WHERE client_id = $1",
+            client_id)
+    if row is None:
+        return {"audio_days": DEFAULT_AUDIO_DAYS, "updated_at": None, "updated_by": None}
+    return {"audio_days": int(row["audio_days"]),
+            "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+            "updated_by": row["updated_by"]}
+
+
+async def set_settings(client_id: str, *, audio_days: int, actor: str) -> dict:
+    """0 = keep forever. Applies to files added from now on."""
+    if audio_days != 0 and not MIN_AUDIO_DAYS <= audio_days <= MAX_AUDIO_DAYS:
+        raise BulkError(400, f"Keep the audio 0 (forever) or {MIN_AUDIO_DAYS} to "
+                             f"{MAX_AUDIO_DAYS} days.")
+    async with pool().acquire() as conn:
+        await conn.execute(
+            """INSERT INTO bulk_settings (client_id, audio_days, updated_at, updated_by)
+               VALUES ($1, $2, now(), $3)
+               ON CONFLICT (client_id) DO UPDATE SET audio_days = EXCLUDED.audio_days,
+                   updated_at = now(), updated_by = EXCLUDED.updated_by""",
+            client_id, audio_days, actor)
+    return await get_settings(client_id)
 
 
 async def start_run(principal: Principal, run_id: str) -> dict:
