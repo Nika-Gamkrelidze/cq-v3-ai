@@ -88,8 +88,14 @@ metadata never refuses the file (the item carries `meta_error`). Stored in `call
 embedded report, `docs/REPORTS.md`.
 
 **Audio keeping.** A bulk file's audio is kept for the workspace's `audio_days`
-(`GET/PUT /bulk/settings`, Bulk tab; default 90, 0 = forever; owner changes it), not the global
-Storage setting. After that only the file goes; transcripts, scores and metadata stay.
+(`GET/PUT /bulk/settings`, Bulk tab or the report widget's Settings; 7 to 90 days, default 90;
+owner changes it), not the global Storage setting. After that only the file goes; transcripts,
+scores and metadata stay. Since 2026-12-08 no audio in CQ outlives 90 days ("forever" is gone).
+
+**Calls a tenant's system sends every night** (`POST /v1/calls/audio`, `docs/REPORTS.md` §1) become
+items of an automatic run per arrival day (`origin = 'intake'`), with the checks and the mode from
+the report widget; a re-score from the widget is a run of `origin = 'rescore'`. Both appear in the
+Bulk tab's list like any run.
 
 ## Statuses
 

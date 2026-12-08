@@ -55,8 +55,9 @@ async def create_job(*, filename, content_type, size_bytes, client_id, principal
     Recordings used to be kept only for anonymous visitors (so abuse could be investigated);
     a tenant's audio was deliberately dropped once transcribed. History now replays a call
     with the analysers' highlights on a player, which needs the bytes back, so every stored
-    copy gets the ONE global deadline from the Storage setting (`retention_days`, 0 = keep
-    forever), written at insert time — never "when someone remembers". What the purge does
+    copy gets the ONE global deadline from the Storage setting (`retention_days`, 1 to 90 days
+    since 2026-12-08 — media.MAX_DAYS), written at insert time — never "when someone remembers".
+    What the purge does
     at that deadline differs by who uploaded (services/retention.py): a signed-in principal
     keeps the transcript and results and loses only the file.
 

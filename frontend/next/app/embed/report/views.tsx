@@ -264,32 +264,42 @@ export function CallsList({ params, t, weak, onOpen, reload }: {
   params: Params; t: T; weak: number; onOpen: (row: CallRow) => void; reload: number;
 }) {
   const [sort, setSort] = useState('new');
+  // analysed = the calls CQ analysed; all = every call the tenant's system sent, with its state.
+  const [scope, setScope] = useState<'analysed' | 'all'>('analysed');
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Calls | null>(null);
   const [err, setErr] = useState('');
-  useEffect(() => { setPage(1); }, [params, sort]);
+  useEffect(() => { setPage(1); }, [params, sort, scope]);
   useEffect(() => {
     let live = true;
     setErr('');
-    get<Calls>('/reports/calls', { ...params, sort, page })
+    get<Calls>('/reports/calls', { ...params, sort, page, scope })
       .then(r => { if (live) setData(r); })
       .catch(() => { if (live) setErr(t('rep.err.load')); });
     return () => { live = false; };
-  }, [params, sort, page, t, reload]);
+  }, [params, sort, page, scope, t, reload]);
   if (err) return <div className="msg err">{err}</div>;
   if (!data) return <div className={s.center}>{t('rep.loading')}</div>;
   const pages = Math.max(1, Math.ceil(data.total / data.page_size));
   const dir = (d: string | null) => (d === 'in' ? t('rep.dir.in') : d === 'out' ? t('rep.dir.out') : '—');
+  const all = scope === 'all';
   const csv = () => downloadCsv('calls.csv',
     [t('rep.col.date'), t('rep.d.ref'), t('rep.col.operator'), t('rep.col.queue'), t('rep.col.direction'),
-     t('rep.col.duration'), t('rep.col.score'), t('rep.col.tone'), t('rep.col.customer')],
+     t('rep.col.duration'), t('rep.col.score'), t('rep.col.tone'), t('rep.col.customer'),
+     ...(all ? [t('rep.col.status')] : [])],
     data.rows.map(r => [when(r.at), r.external_ref, r.operator_name, r.queue_name, dir(r.direction),
-                        duration(r.duration_s), r.score, r.agent_tone, r.customer_tone]));
+                        duration(r.duration_s), r.score, r.agent_tone, r.customer_tone,
+                        ...(all ? [t('rep.status.' + r.status)] : [])]));
   return (
     <div className="card">
       <div className={s.toolbar}>
         <h3 style={{ margin: 0 }}>{t('rep.calls.total', { n: data.total })}</h3>
-        <div className="inline" style={{ gap: 8 }}>
+        <div className="inline" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <select aria-label={t('rep.scope')} value={scope} style={{ width: 'auto' }}
+                  onChange={e => setScope(e.target.value === 'all' ? 'all' : 'analysed')}>
+            <option value="analysed">{t('rep.scope.analysed')}</option>
+            <option value="all">{t('rep.scope.all')}</option>
+          </select>
           <label className={s.muted} htmlFor="rep_sort" style={{ margin: 0 }}>{t('rep.sort')}</label>
           <select id="rep_sort" value={sort} onChange={e => setSort(e.target.value)} style={{ width: 'auto' }}>
             {SORTS.map(o => <option key={o} value={o}>{t('rep.sort.' + o)}</option>)}
@@ -306,11 +316,13 @@ export function CallsList({ params, t, weak, onOpen, reload }: {
                 <th>{t('rep.col.direction')}</th><th className={s.num}>{t('rep.col.duration')}</th>
                 <th className={s.num}>{t('rep.col.score')}</th><th>{t('rep.col.tone')}</th>
                 <th>{t('rep.col.customer')}</th>
+                {all ? <th>{t('rep.col.status')}</th> : null}
               </tr>
             </thead>
             <tbody>
               {data.rows.map(r => (
-                <tr key={r.id} className={s.click} onClick={() => onOpen(r)}>
+                <tr key={r.id || `ref-${r.external_ref}`} className={r.id ? s.click : undefined}
+                    onClick={r.id ? () => onOpen(r) : undefined}>
                   <td style={{ whiteSpace: 'nowrap' }}>{when(r.at)}</td>
                   <td>{r.operator_name || '—'}</td>
                   <td>{r.queue_name || '—'}</td>
@@ -319,6 +331,8 @@ export function CallsList({ params, t, weak, onOpen, reload }: {
                   <td className={s.num}><span className={scoreClass(r.score, weak)}>{fmt(r.score)}</span></td>
                   <td>{r.agent_tone ? t('rep.tone.' + r.agent_tone) : '—'}</td>
                   <td>{r.customer_tone ? t('rep.tone.' + r.customer_tone) : '—'}</td>
+                  {all ? <td className={r.status === 'failed' ? s.warn : r.status === 'analysed' ? undefined : s.muted}>
+                    {t('rep.status.' + r.status)}</td> : null}
                 </tr>
               ))}
             </tbody>

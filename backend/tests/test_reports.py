@@ -72,10 +72,12 @@ def test_link_options_are_checked():
     opts = report_auth.link_options({"parent_origin": "https://NewIrao.communiq.ge/",
                                      "lang": "EN", "weak_below": 65, "user": "ika"})
     assert opts == {"parent_origin": "https://newirao.communiq.ge", "lang": "en",
-                    "theme": "light", "weak_below": 65.0, "user": "ika"}
+                    "theme": "light", "weak_below": 65.0, "user": "ika", "can_edit": False}
     assert report_auth.link_options(None)["lang"] == "ka"
+    assert report_auth.link_options({"can_edit": True})["can_edit"] is True
     for bad in ({"parent_origin": "javascript:alert(1)"}, {"parent_origin": "https://a.ge/path"},
-                {"lang": "de"}, {"theme": "blue"}, {"weak_below": 0}, {"weak_below": True}):
+                {"lang": "de"}, {"theme": "blue"}, {"weak_below": 0}, {"weak_below": True},
+                {"can_edit": "yes"}, {"can_edit": 1}):
         with pytest.raises(ValueError):
             report_auth.link_options(bad)
 
@@ -240,7 +242,8 @@ def test_metadata_bulk_files_and_the_whole_report(api, seed, media_tmp, clean):
 
     hdr, ticket, opened = _session(api, seed, parent_origin="https://irao.example", weak_below=70,
                                    lang="ka", user="ika")
-    assert opened["options"] == {"lang": "ka", "theme": "light", "weak_below": 70.0}
+    assert opened["options"] == {"lang": "ka", "theme": "light", "weak_below": 70.0,
+                                 "user": "ika", "can_edit": False}
     # The link works once; a fresh one refuses another site; a report token is nothing else.
     assert api.post("/reports/session", json={"ticket": ticket}).json()["code"] == "link_used"
     url = api.post("/v1/reports/links", headers=h, json={"parent_origin": "https://irao.example"}).json()["url"]
@@ -301,14 +304,71 @@ def test_metadata_bulk_files_and_the_whole_report(api, seed, media_tmp, clean):
 
 
 def test_the_audio_keeping_setting(api, seed, media_tmp, clean):
+    """7 to 90 days; "keep forever" (0) is gone since 2026-12-08 — no audio outlives 90 days."""
     h = _key(seed)
     assert api.get("/bulk/settings", headers=h).json()["audio_days"] == 90
-    assert api.put("/bulk/settings", headers=h, json={"audio_days": 3}).status_code == 400
-    assert api.put("/bulk/settings", headers=h, json={"audio_days": 0}).json()["audio_days"] == 0
+    for bad in (3, 0, 91, 3650):
+        assert api.put("/bulk/settings", headers=h, json={"audio_days": bad}).status_code == 400
+    assert api.put("/bulk/settings", headers=h, json={"audio_days": 30}).json()["audio_days"] == 30
     run = api.post("/bulk", headers=h, json={"mode": "economy", "checks": ["score"]}).json()
     f = api.post(f"/bulk/{run['id']}/files", headers=h,
                  files={"file": ("a.mp3", b"ID3-x", "audio/mpeg")}).json()
-    assert sql(lambda c: c.fetchval("SELECT purge_after FROM audio_jobs WHERE id = $1",
-                                    uuid.UUID(f["job_id"]))) is None
-    assert api.put("/bulk/settings", headers=h, json={"audio_days": 30}).json()["audio_days"] == 30
+    purge = sql(lambda c: c.fetchval("SELECT purge_after - now() FROM audio_jobs WHERE id = $1",
+                                     uuid.UUID(f["job_id"])))
+    assert timedelta(days=29) < purge < timedelta(days=31)
     assert api.get("/bulk/settings", headers=_key(seed, "b")).json()["audio_days"] == 90
+
+
+def test_no_audio_is_kept_longer_than_90_days():
+    from app.services import settings_store
+    assert media.keep_days(0) == 90 and media.keep_days(None) == 90
+    assert media.keep_days(3650) == 90 and media.keep_days(30) == 30
+    left = media.deadline(0) - datetime.now(timezone.utc)
+    assert timedelta(days=89, hours=23) < left <= timedelta(days=90)
+    for bad in (0, 91, -1, True, "x"):
+        with pytest.raises(ValueError):
+            settings_store._retention_days(bad)
+    assert settings_store._retention_days(90) == 90
+    # A value stored before the rule: "forever" and longer read as 90.
+    assert settings_store._stored_retention_days(0) == 90
+    assert settings_store._stored_retention_days(400) == 90
+    assert settings_store._stored_retention_days(30) == 30
+
+
+def test_the_storage_setting_refuses_more_than_90_days(api):
+    from app.config import settings
+    h = {"X-Admin-Token": settings.admin_token}
+    before = api.get("/admin/storage", headers=h).json()["retention_days"]
+    try:
+        for bad in (0, 91, 3650):
+            assert api.put("/admin/storage", headers=h, json={"retention_days": bad}).status_code == 400
+        assert api.put("/admin/storage", headers=h, json={"retention_days": 45}).json() == {"retention_days": 45}
+    finally:
+        api.put("/admin/storage", headers=h, json={"retention_days": before})
+
+
+def test_old_audio_gets_a_90_day_deadline_on_startup(api, seed):
+    """db/media.sql: a file stored before the rule ("forever" or longer) gets created_at + 90 days;
+    one already inside the cap is left alone."""
+    from app.services import migrate
+    cid = uuid.UUID(seed["a"]["client_id"])
+
+    async def _rows(conn):
+        ids = []
+        for age, purge in ((120, None), (10, None), (10, "far"), (10, "near")):
+            ids.append(await conn.fetchval(
+                """INSERT INTO audio_jobs (client_id, principal_type, filename, status, audio_path,
+                                           created_at, purge_after)
+                   VALUES ($1, 'tenant', 'old.mp3', 'done', '2026/01/x.mp3',
+                           now() - make_interval(days => $2),
+                           CASE $3::text WHEN 'far' THEN now() + interval '400 days'
+                                         WHEN 'near' THEN now() + interval '5 days' END)
+                   RETURNING id""", cid, age, purge))
+        await migrate._apply(conn, "media.sql")
+        return [await conn.fetchval("SELECT purge_after - created_at FROM audio_jobs WHERE id = $1", i)
+                for i in ids]
+
+    forever_old, forever_new, far, near = sql(_rows)
+    assert forever_old == timedelta(days=90) and forever_new == timedelta(days=90)
+    assert far == timedelta(days=90)
+    assert near < timedelta(days=20)                     # already inside the cap: untouched

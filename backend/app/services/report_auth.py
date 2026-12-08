@@ -77,7 +77,9 @@ def _read(token: str | None, typ: str) -> dict | None:
 
 def link_options(body: dict | None) -> dict:
     """What a tenant may say about its report: where it is embedded, language, theme, the weak-call
-    line, who opens it. Raises ValueError naming the field."""
+    line, who opens it, and whether that person may change the analysis settings and the rubric
+    (`can_edit`, default false — decided 2026-12-08: the tenant's server decides per person).
+    Raises ValueError naming the field."""
     body = body or {}
     origin = body.get("parent_origin")
     if origin is not None and origin != "":
@@ -98,8 +100,11 @@ def link_options(body: dict | None) -> dict:
         raise ValueError("weak_below must be a number from 1 to 100")
     user = body.get("user")
     user = str(user).strip()[:100] if user not in (None, "") else None
+    can_edit = body.get("can_edit", False)
+    if not isinstance(can_edit, bool):
+        raise ValueError("can_edit must be true or false")
     return {"parent_origin": origin, "lang": lang, "theme": theme, "weak_below": float(weak),
-            "user": user}
+            "user": user, "can_edit": can_edit}
 
 
 def make_link_ticket(client_id: str, options: dict) -> str:
@@ -116,7 +121,15 @@ def _session(client_id: str, options: dict, started: int) -> dict:
 
 
 def _public(options: dict) -> dict:
-    return {k: options.get(k) for k in ("lang", "theme", "weak_below")}
+    out = {k: options.get(k) for k in ("lang", "theme", "weak_below", "user")}
+    out["can_edit"] = bool(options.get("can_edit"))
+    return out
+
+
+def actor(options: dict) -> str:
+    """The name a change made in the widget is logged under: the person the tenant's server named
+    in the link, else "report link"."""
+    return (options.get("user") or "report link")[:100]
 
 
 async def _active(conn, client_id: str) -> str | None:

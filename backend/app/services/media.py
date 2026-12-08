@@ -55,12 +55,26 @@ def _ext_for(content_type: str | None, filename: str | None) -> str:
     return ".bin"
 
 
-def deadline(retention_days: int) -> dt.datetime | None:
-    """Absolute purge time for something written now, or None to keep indefinitely."""
-    days = int(retention_days or 0)
-    if days <= 0:
-        return None
-    return dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=days)
+# No audio stays longer than this, whoever stored it and whatever a setting says (decided
+# 2026-12-08: "we don't keep audios on the CQ side more than 3 months"). Transcripts and results
+# stay; only the file goes (services/retention.py). db/media.sql applies the same cap to files
+# stored before the rule.
+MAX_DAYS = 90
+
+
+def keep_days(retention_days) -> int:
+    """A setting's number of days as the days a file is really kept: 1..MAX_DAYS. 0 or nothing
+    (the old "keep forever") reads as MAX_DAYS."""
+    try:
+        days = int(retention_days or 0)
+    except (TypeError, ValueError):
+        days = 0
+    return MAX_DAYS if days <= 0 else min(days, MAX_DAYS)
+
+
+def deadline(retention_days: int) -> dt.datetime:
+    """Absolute purge time for something written now. Never later than MAX_DAYS from now."""
+    return dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=keep_days(retention_days))
 
 
 def save(data: bytes, *, content_type: str | None = None, filename: str | None = None) -> dict:

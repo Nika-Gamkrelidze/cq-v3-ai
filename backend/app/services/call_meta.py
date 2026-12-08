@@ -23,6 +23,9 @@ from ..db import pool
 
 STANDARD = ("operator_id", "operator_name", "queue", "queue_name", "direction",
             "call_started_at", "duration_s")
+# Not metadata about the call but about its analysis: the tenant's system picked this call and
+# will send its audio (docs/REPORTS.md §1). Stored in its own column, never in `fields`.
+PICKED = "picked"
 MAX_CALLS = 1000
 MAX_REF = 200
 MAX_ID = 100
@@ -122,9 +125,20 @@ def normalize(record, *, external_ref: str | None = None) -> dict:
             value = _duration(raw)
         values[key] = value
         present.append(key)
+    if PICKED in record:
+        raw = record[PICKED]
+        if raw is None:
+            values[PICKED] = False
+        elif isinstance(raw, bool):
+            values[PICKED] = raw
+        elif isinstance(raw, (int, str)) and str(raw).strip().lower() in ("0", "1", "true", "false"):
+            values[PICKED] = str(raw).strip().lower() in ("1", "true")
+        else:
+            raise MetaError("picked must be true or false")
+        present.append(PICKED)
     # Any other top-level key is a field too; `fields` itself wins over a same-named top-level key.
     extra = {k: v for k, v in record.items()
-             if k not in STANDARD and k not in ("external_ref", "fields")}
+             if k not in STANDARD and k not in ("external_ref", "fields", PICKED)}
     given = record.get("fields")
     if given is not None and not isinstance(given, dict):
         raise MetaError("fields must be an object")
@@ -143,8 +157,8 @@ def normalize(record, *, external_ref: str | None = None) -> dict:
 
 _UPSERT = """
 INSERT INTO call_meta (client_id, external_ref, operator_id, operator_name, queue, queue_name,
-                       direction, call_started_at, duration_s, fields, job_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $13::uuid)
+                       direction, call_started_at, duration_s, fields, job_id, picked)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $13::uuid, COALESCE($14::boolean, false))
 ON CONFLICT (client_id, external_ref) DO UPDATE SET
     operator_id     = CASE WHEN 'operator_id'     = ANY($11) THEN EXCLUDED.operator_id     ELSE call_meta.operator_id END,
     operator_name   = CASE WHEN 'operator_name'   = ANY($11) THEN EXCLUDED.operator_name   ELSE call_meta.operator_name END,
@@ -153,6 +167,7 @@ ON CONFLICT (client_id, external_ref) DO UPDATE SET
     direction       = CASE WHEN 'direction'       = ANY($11) THEN EXCLUDED.direction       ELSE call_meta.direction END,
     call_started_at = CASE WHEN 'call_started_at' = ANY($11) THEN EXCLUDED.call_started_at ELSE call_meta.call_started_at END,
     duration_s      = CASE WHEN 'duration_s'      = ANY($11) THEN EXCLUDED.duration_s      ELSE call_meta.duration_s END,
+    picked          = CASE WHEN 'picked'          = ANY($11) THEN EXCLUDED.picked          ELSE call_meta.picked END,
     fields          = (call_meta.fields || EXCLUDED.fields) - $12::text[],
     job_id          = COALESCE(EXCLUDED.job_id, call_meta.job_id),
     updated_at      = now()
@@ -182,7 +197,7 @@ def _row(client_id: str, n: dict, job_id: str | None = None) -> tuple:
     return (client_id, n["external_ref"], v.get("operator_id"), v.get("operator_name"),
             v.get("queue"), v.get("queue_name"), v.get("direction"), v.get("call_started_at"),
             v.get("duration_s"), json.dumps(n["fields"], ensure_ascii=False, default=str),
-            n["present"], n["deleted"], job_id)
+            n["present"], n["deleted"], job_id, v.get(PICKED))
 
 
 async def store_many(client_id: str, calls) -> dict:

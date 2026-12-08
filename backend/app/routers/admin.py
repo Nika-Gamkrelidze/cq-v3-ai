@@ -332,7 +332,8 @@ class AnonPatch(BaseModel):
     # to the storage blob rather than left to rot: `get_storage_config` only consults the
     # anonymous blob until the storage key exists, so a write that landed here alone would be
     # accepted, echoed back, and then silently do nothing to any deadline.
-    retention_days: int | None = Field(default=None, ge=0, le=3650)
+    # 1..90 since 2026-12-08: no stored audio outlives 90 days (media.MAX_DAYS).
+    retention_days: int | None = Field(default=None, ge=1, le=90)
 
 
 @router.get("/anonymous-limits", dependencies=[Depends(require_admin)])
@@ -352,8 +353,9 @@ async def put_anon_limits(patch: AnonPatch):
 
 # ---- Storage retention (every stored recording / TTS clip, whoever submitted it) ------
 class StoragePatch(BaseModel):
-    # 0 = keep forever, a deliberate operator choice (see settings_store.STORAGE_DEFAULTS).
-    retention_days: int = Field(ge=0, le=3650)
+    # 1..90 days (settings_store.STORAGE_MAX_DAYS). "Keep forever" was removed on 2026-12-08:
+    # no stored audio outlives 90 days. The store validates and the route answers 400.
+    retention_days: int
 
 
 @router.get("/storage", dependencies=[Depends(require_admin)])

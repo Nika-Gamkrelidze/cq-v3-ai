@@ -81,9 +81,9 @@ async def _has_kb(client_id: str) -> bool:
             "SELECT EXISTS(SELECT 1 FROM kb_chunks WHERE client_id = $1)", client_id))
 
 
-async def create_run(principal: Principal, *, mode: str, checks: list[str], name: str | None,
-                     actor: str | None, origin: str = "workspace") -> dict:
-    """A new run, open for files. Refuses what the workspace cannot run, before any unit."""
+async def validate(principal: Principal, mode: str, checks) -> tuple[str, list[str]]:
+    """(mode, checks in run order) — or BulkError for what the workspace cannot run. Shared by
+    a bulk run and the report widget's settings (services/intake.py)."""
     mode = (mode or "").strip().lower()
     if mode not in MODES:
         raise BulkError(400, "Choose a mode: economy or now.")
@@ -103,7 +103,13 @@ async def create_run(principal: Principal, *, mode: str, checks: list[str], name
         config = await scoring_store.get_active_config_for(principal)
         if not config.get("dimensions"):
             raise BulkError(409, "The scoring rubric has no dimensions yet.")
-    ordered = [c for c in CHECKS if c in wanted]
+    return mode, [c for c in CHECKS if c in wanted]
+
+
+async def create_run(principal: Principal, *, mode: str, checks: list[str], name: str | None,
+                     actor: str | None, origin: str = "workspace") -> dict:
+    """A new run, open for files. Refuses what the workspace cannot run, before any unit."""
+    mode, ordered = await validate(principal, mode, checks)
     async with pool().acquire() as conn:
         row = await conn.fetchrow(
             """INSERT INTO bulk_runs (client_id, name, mode, checks, user_id, role, created_by,
@@ -157,15 +163,7 @@ async def add_file(principal: Principal, run_id: str, *, filename: str | None,
                VALUES ($1, $2, $3::uuid, $4, $5, $6) RETURNING *""",
             run["id"], principal.client_id, job_id, filename, len(data),
             (external_ref or "").strip()[:200] or None)
-        days = await conn.fetchval(
-            "SELECT audio_days FROM bulk_settings WHERE client_id = $1", principal.client_id)
-        days = DEFAULT_AUDIO_DAYS if days is None else int(days)
-        # Replaces the global Storage deadline create_job wrote: a bulk file follows the
-        # workspace's own setting (0 = forever).
-        await conn.execute(
-            "UPDATE audio_jobs SET purge_after = CASE WHEN $3 > 0 "
-            "THEN now() + make_interval(days => $3) END "
-            "WHERE id = $1::uuid AND client_id = $2", job_id, principal.client_id, days)
+        await apply_audio_days(conn, principal.client_id, job_id)
     try:
         parsed = call_meta.parse_form_meta(meta)
         meta_error = None
@@ -186,7 +184,19 @@ async def add_file(principal: Principal, run_id: str, *, filename: str | None,
 # ---- settings: how long the audio of a bulk-analysed call is kept ----------------------------------
 DEFAULT_AUDIO_DAYS = 90          # decided 2026-12-07; transcripts, scores and metadata stay
 MIN_AUDIO_DAYS = 7               # below a week an Economy run (up to 24 h) could lose its file
-MAX_AUDIO_DAYS = 3650
+MAX_AUDIO_DAYS = media.MAX_DAYS  # no audio outlives 90 days (2026-12-08); no "forever"
+
+
+async def apply_audio_days(conn, client_id: str, job_id: str) -> None:
+    """Replace the global Storage deadline create_job wrote: a file a tenant's system sent (a
+    bulk or intake file) follows the workspace's own `audio_days`, at most 90 days."""
+    days = await conn.fetchval("SELECT audio_days FROM bulk_settings WHERE client_id = $1",
+                               client_id)
+    days = media.keep_days(DEFAULT_AUDIO_DAYS if days is None else int(days))
+    await conn.execute(
+        "UPDATE audio_jobs SET purge_after = now() + make_interval(days => $3) "
+        "WHERE id = $1::uuid AND client_id = $2 AND audio_path IS NOT NULL",
+        job_id, client_id, days)
 
 
 async def get_settings(client_id: str) -> dict:
@@ -196,16 +206,15 @@ async def get_settings(client_id: str) -> dict:
             client_id)
     if row is None:
         return {"audio_days": DEFAULT_AUDIO_DAYS, "updated_at": None, "updated_by": None}
-    return {"audio_days": int(row["audio_days"]),
+    return {"audio_days": media.keep_days(int(row["audio_days"])),
             "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
             "updated_by": row["updated_by"]}
 
 
 async def set_settings(client_id: str, *, audio_days: int, actor: str) -> dict:
-    """0 = keep forever. Applies to files added from now on."""
-    if audio_days != 0 and not MIN_AUDIO_DAYS <= audio_days <= MAX_AUDIO_DAYS:
-        raise BulkError(400, f"Keep the audio 0 (forever) or {MIN_AUDIO_DAYS} to "
-                             f"{MAX_AUDIO_DAYS} days.")
+    """MIN_AUDIO_DAYS to 90. Applies to files added from now on."""
+    if isinstance(audio_days, bool) or not MIN_AUDIO_DAYS <= int(audio_days) <= MAX_AUDIO_DAYS:
+        raise BulkError(400, f"Keep the audio {MIN_AUDIO_DAYS} to {MAX_AUDIO_DAYS} days.")
     async with pool().acquire() as conn:
         await conn.execute(
             """INSERT INTO bulk_settings (client_id, audio_days, updated_at, updated_by)

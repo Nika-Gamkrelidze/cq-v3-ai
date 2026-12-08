@@ -33,10 +33,10 @@ export default function StorageTab() {
 
   const save = async () => {
     setNote(null);
-    /* 0 IS A REAL, STORABLE ANSWER here — "keep forever" — so the value is parsed and
-       range-checked rather than `||`-defaulted into 30 the way a truthiness test would. */
+    /* 1 to 90 days. "Keep forever" (0) was removed on 2026-12-08: no stored audio outlives
+       90 days, whoever uploaded it (backend media.MAX_DAYS). */
     const n = parseInt(days, 10);
-    if (!Number.isFinite(n) || n < 0 || n > 3650) {
+    if (!Number.isFinite(n) || n < 1 || n > 90) {
       setNote({ kind: 'err', text: t('toast.error') });
       return;
     }
@@ -67,8 +67,8 @@ export default function StorageTab() {
           <input
             id="st_days"
             type="number"
-            min={0}
-            max={3650}
+            min={1}
+            max={90}
             value={days}
             onChange={e => setDays(e.target.value)}
           />

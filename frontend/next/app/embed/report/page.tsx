@@ -11,16 +11,23 @@
      3. keeps the session in memory only and renews it while open;
      4. tells the parent page its height (`cq-report:height`) so the frame can fit its content.
 
-   No CQ login, no CQ header, no CQ language switch: language and theme come from the link. */
+   No CQ login, no CQ header, no CQ language switch: language and theme come from the link.
+   Since 2026-12-08 the widget also holds every analysis setting (Runs, Settings, Rubric tabs —
+   manage.tsx); the tenant's application keeps only how many calls a day it sends. A link with
+   `can_edit` may change them; everyone else sees them read-only. CQ's console opens the same page
+   top-level (no parent) for the superadmin. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { translate, type Lang } from '@/lib/i18n';
 import { get, post, ReportApiError, setToken, type FilterOptions, type Params, type Session } from './api';
 import s from './report.module.css';
+import { RubricView, RunsView, SettingsView } from './manage';
 import { CallsList, CallView, GroupTable, Overview, type T } from './views';
 
-type Tab = 'overview' | 'operators' | 'queues' | 'fields' | 'calls';
-const TABS: Tab[] = ['overview', 'operators', 'queues', 'fields', 'calls'];
+type Tab = 'overview' | 'operators' | 'queues' | 'fields' | 'calls' | 'runs' | 'settings' | 'rubric';
+const TABS: Tab[] = ['overview', 'operators', 'queues', 'fields', 'calls', 'runs', 'settings', 'rubric'];
+// Tabs that do not read the report filters: the filter bar is hidden on them.
+const OWN: Tab[] = ['runs', 'settings', 'rubric'];
 const RENEW_MS = 40 * 60 * 1000;
 
 function iso(d: Date): string {
@@ -142,7 +149,7 @@ export default function EmbeddedReport() {
         </div>
       </div>
 
-      <div className={s.filters}>
+      {!OWN.includes(tab) ? <div className={s.filters}>
         <div className={s.fsmall}>
           <label htmlFor="rf_from">{t('rep.f.from')}</label>
           <input id="rf_from" type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} />
@@ -201,7 +208,7 @@ export default function EmbeddedReport() {
         </label>
         <button type="button" className="ghost" onClick={reset}>{t('rep.f.reset')}</button>
         <button type="button" className="ghost" onClick={() => setReload(n => n + 1)} aria-label={t('rep.retry')}>↻</button>
-      </div>
+      </div> : null}
 
       <div className="tabs">
         {TABS.map(k => (
@@ -243,8 +250,12 @@ export default function EmbeddedReport() {
       ) : null}
       {tab === 'calls' ? (
         callId ? <CallView id={callId} t={t} weak={weak} onBack={() => setCallId(null)} />
-          : <CallsList params={params} t={t} weak={weak} reload={reload} onOpen={r => { setCallId(r.id); window.scrollTo(0, 0); }} />
+          : <CallsList params={params} t={t} weak={weak} reload={reload}
+                       onOpen={r => { if (r.id) { setCallId(r.id); window.scrollTo(0, 0); } }} />
       ) : null}
+      {tab === 'runs' ? <RunsView t={t} reload={reload} /> : null}
+      {tab === 'settings' ? <SettingsView t={t} /> : null}
+      {tab === 'rubric' ? <RubricView t={t} /> : null}
     </div>
   );
 }

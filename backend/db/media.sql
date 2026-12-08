@@ -54,3 +54,21 @@ CREATE INDEX IF NOT EXISTS idx_tts_requests_purge
     ON tts_requests (purge_after) WHERE purge_after IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tts_requests_anon_ip
     ON tts_requests (client_ip, created_at DESC) WHERE principal_type = 'anonymous';
+
+-- ---------------------------------------------------------------------------
+-- No stored audio outlives 90 days (decided 2026-12-08, media.MAX_DAYS)
+-- ---------------------------------------------------------------------------
+-- New files get a deadline of at most 90 days when they are written (media.deadline). Files
+-- stored before the rule — "keep forever" (NULL) or a longer setting — get created_at + 90 days
+-- here, so the worker's retention_purge deletes the file (only the file: a signed-in row keeps
+-- its transcript and results). The owner approved deleting the old ones. Idempotent: a row
+-- already within the cap is not touched.
+UPDATE audio_jobs
+   SET purge_after = created_at + interval '90 days'
+ WHERE audio_path IS NOT NULL
+   AND (purge_after IS NULL OR purge_after > created_at + interval '90 days');
+
+UPDATE tts_requests
+   SET purge_after = created_at + interval '90 days'
+ WHERE audio_path IS NOT NULL
+   AND (purge_after IS NULL OR purge_after > created_at + interval '90 days');

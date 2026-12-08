@@ -174,11 +174,13 @@ curl -s $BASE/v1/bulk/$RUN -H "X-API-Key: $KEY"
 ---
 
 ### Call metadata and the embedded report
-For reports in your own application (operators, queues, scores, any CRM field):
-`POST /v1/calls/meta` sends the metadata of up to 1,000 calls at once (also calls CQ does not
-analyse), `POST /v1/bulk/{id}/files` takes the same object as a `meta` form field, and
-`POST /v1/reports/links` returns a one-time link for an iframe of the report. Full contract,
-examples and the iframe snippet: **`docs/REPORTS.md`**.
+For reports in your own application (operators, queues, scores, any CRM field), with every
+analysis setting in CQ's embedded widget: a nightly sender posts the metadata of all calls
+(`POST /v1/calls/meta`, the chosen ones marked `picked`), marks the day complete
+(`PUT /v1/calls/days/{day}`), uploads the chosen calls' audio (`POST /v1/calls/audio`) and asks
+what is still missing (`GET /v1/calls/missing`); `POST /v1/reports/links` returns a one-time link
+for the widget's iframe (`can_edit` per person). Full contract, examples and the iframe snippet:
+**`docs/REPORTS.md`**.
 
 ---
 

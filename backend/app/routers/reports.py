@@ -1,24 +1,34 @@
-"""Call reports: metadata in, an embedded read-only report out (docs/REPORTS.md).
+"""Call reports: metadata and audio in, an embedded report (and its settings) out
+(docs/REPORTS.md).
 
-  POST /v1/calls/meta              the tenant's server (workspace API key, or the owner): call
-                                   metadata, up to 1,000 calls; stored exactly as sent.
-  POST /v1/reports/links           the tenant's server: a one-time link for its report iframe.
-  POST /reports/session            the report page: the link's ticket → a read-only session.
-  POST /reports/session/refresh    the report page: renew the session while it is open.
-  GET  /reports/options|summary|groups|calls|calls/{id}
-                                   the report page, with `X-Report-Token`: that workspace only.
+The tenant's server (workspace API key, or the owner):
+  POST /v1/calls/meta              call metadata, up to 1,000 calls; stored exactly as sent.
+  PUT  /v1/calls/days/{day}        "every call of this day has been sent".
+  GET  /v1/calls/missing           what CQ still lacks from the last 7 days (days, picked audio).
+  POST /v1/calls/audio             the audio of one picked call (services/intake.py).
+  POST /v1/reports/links           a one-time link for its report iframe (`can_edit` per person).
+The superadmin:
+  POST /admin/reports/{tenant_id}/link   the same link for CQ's console ("Open report").
+The report page, with `X-Report-Token` (that workspace only):
+  POST /reports/session[/refresh]  the link's ticket → a session; renew it.
+  GET  /reports/options|summary|groups|calls|calls/{id}|runs
+  GET  /reports/settings|rubric|rescore      and, when the link allows editing:
+  PUT  /reports/settings|rubric, POST /reports/rescore
   GET  /reports/calls/{id}/audio?t=…  the player (an <audio> element cannot send a header).
 
 The report routes accept ONLY a report session (services/report_auth.py), and a report session is
-accepted nowhere else: it reads one workspace's report and cannot change anything.
+accepted nowhere else. A session reads one workspace's report; it changes that workspace's
+analysis settings and rubric only when the tenant's server said `can_edit` for that person.
 """
 import logging
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request
+from fastapi import (APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Request,
+                     UploadFile)
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from ..services import call_meta, report_auth, reports
+from ..db import pool
+from ..services import call_meta, intake, report_auth, reports
 from ..services.auth import Principal, resolve_principal
 from .recordings import _media_type, _stored_file
 
@@ -58,6 +68,35 @@ async def post_call_meta(body: dict = Body(...), p: Principal = Depends(_workspa
         return _err(400, str(exc), "invalid")
 
 
+@router.put("/v1/calls/days/{day}")
+async def put_call_day(day: str, body: dict | None = Body(default=None),
+                       p: Principal = Depends(_workspace_writer)):
+    try:
+        return await intake.mark_day(str(p.client_id), day, body)
+    except intake.IntakeError as exc:
+        return _err(exc.status, exc.detail, exc.code)
+
+
+@router.get("/v1/calls/missing")
+async def get_missing(p: Principal = Depends(_workspace_writer)):
+    return await intake.missing(str(p.client_id))
+
+
+@router.post("/v1/calls/audio")
+async def post_call_audio(file: UploadFile = File(...),
+                          external_ref: str | None = Form(default=None),
+                          meta: str | None = Form(default=None),
+                          p: Principal = Depends(_workspace_writer)):
+    data = await file.read()
+    try:
+        status, out = await intake.add_audio(
+            p, external_ref=external_ref, filename=file.filename,
+            content_type=file.content_type, data=data, meta=meta, actor=p.audit_actor)
+    except intake.IntakeError as exc:
+        return _err(exc.status, exc.detail, exc.code)
+    return JSONResponse(status_code=status, content=out)
+
+
 # ---- links and sessions -------------------------------------------------------------------------
 @router.post("/v1/reports/links")
 async def post_report_link(request: Request, body: dict | None = Body(default=None),
@@ -70,6 +109,30 @@ async def post_report_link(request: Request, body: dict | None = Body(default=No
     log.info("report link for client=%s (%s) parent=%s user=%s", p.client_id, p.audit_actor,
              opts["parent_origin"], opts["user"])
     # The ticket rides in the fragment: a browser never sends it to a server or a log.
+    return {"url": f"{_public_base(request)}/embed/report#t={ticket}",
+            "expires_in": report_auth.TICKET_TTL_S}
+
+
+@router.post("/admin/reports/{tenant_id}/link")
+async def admin_report_link(tenant_id: str, request: Request,
+                            body: dict | None = Body(default=None),
+                            p: Principal = Depends(resolve_principal)):
+    """CQ's console: open any workspace's widget, with edit rights, outside a tenant's app."""
+    if not p.is_superadmin:
+        raise HTTPException(status_code=401, detail="Superadmin required")
+    async with pool().acquire() as conn:
+        ok = await conn.fetchval("SELECT 1 FROM clients WHERE id = $1::uuid", tenant_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    body = body or {}
+    try:
+        opts = report_auth.link_options({"lang": body.get("lang") or "en",
+                                         "theme": body.get("theme") or "light",
+                                         "user": "CQ superadmin", "can_edit": True})
+    except ValueError as exc:
+        return _err(400, str(exc), "invalid")
+    ticket = report_auth.make_link_ticket(tenant_id, opts)
+    log.info("report link for client=%s by the superadmin", tenant_id)
     return {"url": f"{_public_base(request)}/embed/report#t={ticket}",
             "expires_in": report_auth.TICKET_TTL_S}
 
@@ -138,9 +201,11 @@ async def report_groups(request: Request, by: str = Query("operator", max_length
 
 @router.get("/reports/calls")
 async def report_calls(request: Request, sort: str = Query("new", max_length=20),
-                       page: int = Query(1, ge=1, le=10_000), s: dict = Depends(_session)):
+                       page: int = Query(1, ge=1, le=10_000),
+                       scope: str = Query("analysed", max_length=20), s: dict = Depends(_session)):
     try:
-        return await reports.calls(s["cid"], _filters(request, s), sort=sort, page=page)
+        return await reports.calls(s["cid"], _filters(request, s), sort=sort, page=page,
+                                   scope=scope)
     except reports.ReportError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -172,3 +237,92 @@ async def report_call_audio(job_id: str, t: str | None = Query(default=None, max
                         filename=row["filename"] or f"call-{job_id[:8]}{path.suffix}",
                         content_disposition_type="inline",
                         headers={"Cache-Control": "private, no-store"})
+
+
+# ---- the widget's own tabs: runs, settings, rubric, re-score -------------------------------------------
+def _editor(s: dict = Depends(_session)) -> dict:
+    """A session whose link allows changing the settings (`can_edit`)."""
+    if not (s.get("opt") or {}).get("can_edit"):
+        raise HTTPException(status_code=403, detail="This report link can only view.")
+    return s
+
+
+def _intake_err(exc: intake.IntakeError) -> JSONResponse:
+    return _err(exc.status, exc.detail, exc.code)
+
+
+@router.get("/reports/runs")
+async def report_runs(days: int = Query(intake.RUNS_DAYS, ge=1, le=60),
+                      s: dict = Depends(_session)):
+    return await intake.runs(s["cid"], days)
+
+
+@router.get("/reports/settings")
+async def report_settings(s: dict = Depends(_session)):
+    out = await intake.get_settings(s["cid"])
+    out["changes"] = await intake.changes(s["cid"])
+    out["can_edit"] = bool((s.get("opt") or {}).get("can_edit"))
+    return out
+
+
+@router.put("/reports/settings")
+async def put_report_settings(body: dict = Body(...), s: dict = Depends(_editor)):
+    try:
+        out = await intake.set_settings(s["cid"], body, report_auth.actor(s["opt"]))
+    except intake.IntakeError as exc:
+        return _intake_err(exc)
+    out["changes"] = await intake.changes(s["cid"])
+    out["can_edit"] = True
+    return out
+
+
+class RubricDimension(BaseModel):
+    key: str | None = None
+    name: str = Field(max_length=200)
+    description: str | None = Field(default="", max_length=4000)
+    guidance: str | None = Field(default="", max_length=4000)
+    weight: float = 0.0
+    source: str | None = None        # a measured (system) dimension's marker; must round-trip
+
+
+class RubricIn(BaseModel):
+    dimensions: list[RubricDimension] = Field(max_length=40)
+    rubric: str | None = Field(default="", max_length=8000)
+
+
+@router.get("/reports/rubric")
+async def report_rubric(s: dict = Depends(_session)):
+    out = await intake.get_rubric(s["cid"])
+    out["can_edit"] = bool((s.get("opt") or {}).get("can_edit"))
+    return out
+
+
+@router.put("/reports/rubric")
+async def put_report_rubric(body: RubricIn, s: dict = Depends(_editor)):
+    try:
+        out = await intake.set_rubric(s["cid"], [d.model_dump() for d in body.dimensions],
+                                      body.rubric or "", report_auth.actor(s["opt"]))
+    except intake.IntakeError as exc:
+        return _intake_err(exc)
+    out["can_edit"] = True
+    return out
+
+
+@router.get("/reports/rescore")
+async def report_rescores(s: dict = Depends(_session)):
+    return {"runs": await intake.rescores(s["cid"])}
+
+
+class RescoreIn(BaseModel):
+    from_: str = Field(alias="from", max_length=10)
+    to: str = Field(max_length=10)
+
+
+@router.post("/reports/rescore")
+async def post_rescore(body: RescoreIn, s: dict = Depends(_editor)):
+    try:
+        out = await intake.start_rescore(s["cid"], body.from_, body.to,
+                                         report_auth.actor(s["opt"]))
+    except intake.IntakeError as exc:
+        return _intake_err(exc)
+    return JSONResponse(status_code=201, content=out)

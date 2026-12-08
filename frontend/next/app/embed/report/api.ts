@@ -49,8 +49,13 @@ export async function get<T>(path: string, params?: Params): Promise<T> {
 }
 
 export async function post<T>(path: string, body?: unknown): Promise<T> {
+  return send<T>('POST', path, body);
+}
+
+/** A change the link allows (`can_edit`): the widget's settings, rubric, a re-score. */
+export async function send<T>(method: 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
   return read<T>(await fetch(`${apiBase()}${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Report-Token': token } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   }));
@@ -62,7 +67,10 @@ export function absolute(path: string): string {
 }
 
 // ---- the shapes the routes answer ---------------------------------------------------------------
-export interface Options { lang: 'ka' | 'en' | 'ru'; theme: 'light' | 'dark'; weak_below: number }
+export interface Options {
+  lang: 'ka' | 'en' | 'ru'; theme: 'light' | 'dark'; weak_below: number;
+  user?: string | null; can_edit?: boolean;
+}
 export interface Session { token: string; expires_in: number; options: Options; workspace?: string }
 
 export interface Summary {
@@ -82,14 +90,17 @@ export interface GroupRow {
 }
 export interface Groups { by: string; rows: GroupRow[]; dimensions: { key: string; name: string }[] }
 
+/** analysed · in_progress · failed · over_limit · waiting_audio · not_picked */
+export type CallStatus = 'analysed' | 'in_progress' | 'failed' | 'over_limit' | 'waiting_audio' | 'not_picked';
+
 export interface CallRow {
-  id: string; at: string; external_ref: string | null; operator_id: string | null;
+  id: string | null; status: CallStatus; at: string; external_ref: string | null; operator_id: string | null;
   operator_name: string | null; queue: string | null; queue_name: string | null;
   direction: string | null; duration_s: number | null; score: number | null; weak: boolean;
   accuracy: number | null; agent_tone: string | null; customer_tone: string | null;
   politeness: number | null; has_audio: boolean;
 }
-export interface Calls { page: number; page_size: number; total: number; rows: CallRow[] }
+export interface Calls { page: number; page_size: number; total: number; scope?: string; rows: CallRow[] }
 
 export interface Dimension {
   key: string; name: string; score: number | null; weight: number | null;
@@ -117,4 +128,35 @@ export interface FilterOptions {
   operators: { id: string; name: string; n: number }[];
   queues: { id: string; name: string; n: number }[];
   fields: { key: string; values: { value: string; n: number }[] }[];
+}
+
+// ---- the widget's own tabs ----------------------------------------------------------------------
+export interface Change { at: string; actor: string | null; what: string; detail: Record<string, unknown> }
+export interface Settings {
+  checks: string[]; mode: string; daily_max: number; audio_days: number; is_default: boolean;
+  updated_at: string | null; updated_by: string | null; can_edit: boolean; changes: Change[];
+  limits: { checks: string[]; modes: string[]; max_daily: number; min_audio_days: number; max_audio_days: number };
+}
+
+export interface RubricDim {
+  key?: string | null; name: string; description?: string | null; guidance?: string | null;
+  weight: number; source?: string | null;
+}
+export interface Rubric {
+  version: number; dimensions: RubricDim[]; rubric?: string; is_default?: boolean;
+  updated_at?: string | null; updated_by?: string | null; can_edit: boolean;
+}
+
+export interface RunError { external_ref: string | null; operator: string | null; error: string | null; checks: Record<string, string | null> }
+export interface RunDay {
+  day: string; calls: number; picked: number; received: number; over_limit: number;
+  analysed: number; failed: number; in_progress: number; check_errors: number; missing: number;
+  declared: { calls: number; picked: number; received_at: string } | null;
+  errors: RunError[];
+}
+export interface Runs { days: RunDay[]; since: string }
+
+export interface Rescore {
+  id: string; name: string | null; status: string; mode: string; created_by: string | null;
+  created_at: string | null; finished_at: string | null; calls: number; done: number; failed: number;
 }

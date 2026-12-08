@@ -336,10 +336,74 @@ async def groups(client_id: str, f: Filters, by: str) -> dict:
 
 
 # ---- the calls list and one call -----------------------------------------------------------------------
-async def calls(client_id: str, f: Filters, *, sort: str = "new", page: int = 1) -> dict:
+SCOPES = ("analysed", "all")
+# Every call the tenant told us about (scope=all): the reference breaks ties, a call that was not
+# analysed has no recording id.
+SORTS_ALL = {k: v.replace(", id", ", external_ref") for k, v in SORTS.items()}
+_IN_PROGRESS = ("receiving", "queued", "transcribing", "checking")
+
+
+def _call_status(row) -> str:
+    """Where a call stands: analysed · in_progress · failed · over_limit (CQ's daily maximum) ·
+    waiting_audio (picked, audio not here yet) · not_picked."""
+    if row["id"] is not None:
+        return "analysed"
+    item = row["item_status"]
+    if item in _IN_PROGRESS:
+        return "in_progress"
+    if item in ("error", "done"):
+        return "failed"
+    if item == "over_limit":
+        return "over_limit"
+    return "waiting_audio" if row["picked"] else "not_picked"
+
+
+async def _all_calls(client_id: str, f: Filters, *, sort: str, page: int) -> dict:
+    q = _Q()
+    ctes = _ctes(q, client_id, f, calls=True)
+    weak = q.p(f.weak_below)
+    only_weak = f"WHERE score < {weak}" if f.weak_only else ""
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(f"""{ctes},
+            x AS (
+                SELECT mf.external_ref, mf.at, mf.operator_id,
+                       COALESCE(NULLIF(mf.operator_name, ''), mf.operator_id) AS operator_name,
+                       mf.queue, COALESCE(NULLIF(mf.queue_name, ''), mf.queue) AS queue_name,
+                       mf.direction, mf.duration_s, mf.picked,
+                       a.id, a.score, a.accuracy, a.agent_tone, a.customer_tone,
+                       a.agent_politeness, COALESCE(a.has_audio, false) AS has_audio,
+                       it.status AS item_status
+                  FROM mf
+                  LEFT JOIN a ON a.id = mf.job_id
+                  LEFT JOIN LATERAL (
+                      SELECT b.status FROM bulk_items b
+                        JOIN bulk_runs r ON r.id = b.run_id AND r.origin = 'intake'
+                       WHERE b.client_id = mf.client_id AND b.external_ref = mf.external_ref
+                       ORDER BY b.created_at DESC LIMIT 1) it ON true)
+            SELECT *, score < {weak} AS weak, count(*) OVER () AS total
+              FROM x {only_weak} ORDER BY {SORTS_ALL[sort]}
+             LIMIT {PAGE_SIZE} OFFSET {(page - 1) * PAGE_SIZE}""", *q.args)
+    total = int(rows[0]["total"]) if rows else 0
+    return {"page": page, "page_size": PAGE_SIZE, "total": total, "scope": "all", "rows": [{
+        "id": str(r["id"]) if r["id"] else None, "at": r["at"].astimezone(TZ).isoformat(),
+        "external_ref": r["external_ref"], "operator_id": r["operator_id"],
+        "operator_name": r["operator_name"], "queue": r["queue"], "queue_name": r["queue_name"],
+        "direction": r["direction"], "duration_s": r["duration_s"], "score": _num(r["score"]),
+        "weak": bool(r["weak"]), "accuracy": _num(r["accuracy"]), "agent_tone": r["agent_tone"],
+        "customer_tone": r["customer_tone"], "politeness": _num(r["agent_politeness"]),
+        "has_audio": bool(r["has_audio"]), "status": _call_status(r),
+    } for r in rows]}
+
+
+async def calls(client_id: str, f: Filters, *, sort: str = "new", page: int = 1,
+                scope: str = "analysed") -> dict:
     if sort not in SORTS:
         raise ReportError("sort must be new, old, score_asc or score_desc")
+    if scope not in SCOPES:
+        raise ReportError("scope must be analysed or all")
     page = max(1, min(int(page), 10_000))
+    if scope == "all":
+        return await _all_calls(client_id, f, sort=sort, page=page)
     q = _Q()
     ctes = _ctes(q, client_id, f, calls=False)
     weak = q.p(f.weak_below)
@@ -351,14 +415,14 @@ async def calls(client_id: str, f: Filters, *, sort: str = "new", page: int = 1)
               FROM af ORDER BY {SORTS[sort]}
              LIMIT {PAGE_SIZE} OFFSET {(page - 1) * PAGE_SIZE}""", *q.args)
     total = int(rows[0]["total"]) if rows else 0
-    return {"page": page, "page_size": PAGE_SIZE, "total": total, "rows": [{
+    return {"page": page, "page_size": PAGE_SIZE, "total": total, "scope": "analysed", "rows": [{
         "id": str(r["id"]), "at": r["at"].astimezone(TZ).isoformat(),
         "external_ref": r["external_ref"], "operator_id": r["operator_id"],
         "operator_name": r["operator_name"], "queue": r["queue"], "queue_name": r["queue_name"],
         "direction": r["direction"], "duration_s": r["duration_s"], "score": _num(r["score"]),
         "weak": bool(r["weak"]), "accuracy": _num(r["accuracy"]), "agent_tone": r["agent_tone"],
         "customer_tone": r["customer_tone"], "politeness": _num(r["agent_politeness"]),
-        "has_audio": bool(r["has_audio"]),
+        "has_audio": bool(r["has_audio"]), "status": "analysed",
     } for r in rows]}
 
 

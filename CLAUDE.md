@@ -403,11 +403,27 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   one call (metadata, scorecard, tone, fact-check, transcript, audio via a per-call token), CSV.
   Dates are `call_started_at` (else the upload) in Tbilisi time; "weak" = below the link's
   `weak_below` (default 70); "rude" = agent tone impolite/rude/aggressive. Supervisors only, in
-  tenant projects only (no CQ workspace tab — owner's decision). Bulk files now keep their audio
-  for the workspace's `bulk_settings.audio_days` (default 90, 0 = forever; Bulk tab), replacing
-  the global Storage deadline (`retention_days`, default 30) that every other recording gets.
+  tenant projects only (no CQ workspace tab — owner's decision). Bulk files keep their audio
+  for the workspace's `bulk_settings.audio_days` (7-90, default 90; Bulk tab or the widget),
+  replacing the global Storage deadline (`retention_days`) that every other recording gets.
   Do not undo: a FULL JOIN needs plain equality (`COALESCE(k, chr(1))`), `IS NOT DISTINCT FROM`
   is refused by Postgres there.
+  **Redesign, same day — the widget holds every analysis setting** (`services/intake.py`,
+  `app/embed/report/manage.tsx`; owner: "everything through the embedded widget, only audios and
+  metadata are saved on IRAO's side"). The tenant keeps ONE setting (calls a day it picks: every
+  Nth call of each operator, ≥ 1 each) and a nightly sender: `GET /v1/calls/missing` (days never
+  marked complete — only after the first completed one — and `picked` calls without audio, last
+  7 days) → `POST /v1/calls/meta` for every call with `picked` → `PUT /v1/calls/days/{day}` →
+  `POST /v1/calls/audio` per picked call (201 queued | 200 already | 200 over_limit; a 429 keeps
+  nothing, so `missing` lists it again). Each file is an item of an automatic run per workspace
+  per Tbilisi arrival day (`bulk_runs.origin = 'intake'`, `intake_day`), so `bulk.tick` runs it;
+  a placeholder item (`receiving`) taken under a per-workspace advisory lock enforces the
+  widget's daily maximum. Widget tabs Runs / Settings (`report_settings`: checks, mode,
+  `daily_max` 300; audio days) / Rubric (+ "score a period again" = a run of `origin =
+  'rescore'`, one unit per call); calls list `scope=all` with each call's state. A link's
+  `can_edit` (tenant's server decides per person) gates every change; changes go to
+  `report_changes` under the link's `user`; the console's tenant list has **Open report**
+  (`POST /admin/reports/{tenant_id}/link`, edit rights, "CQ superadmin"). Results stay in CQ.
 - **KB curation loop** (`routers/curation.py`, `services/curation/{miner,cluster,propose,apply,
   runner}.py`, `db/curation.sql`, run by `cq-worker`): nightly, per tenant (staggered 02:00–05:00
   UTC), chat turns + call transcripts are mined → clustered → turned into KB **add / update /
@@ -551,6 +567,12 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   deploy that ships this must **rebuild the image** (`up -d --build`, which the webhook does).
 - **Data safety:** all data lives in the `pgdata` (and `hf_cache`) Docker volumes. **Never
   `docker compose down -v`.** Rebuilds/redeploys don't touch volumes.
+- **No stored audio outlives 90 days** (decided 2026-12-08; `media.MAX_DAYS`, `media.keep_days`).
+  `media.deadline` never returns "keep forever"; the Storage setting is 1-90
+  (`settings_store._retention_days`; a stored 0 or larger reads as 90), a workspace's
+  `bulk_settings.audio_days` 7-90, and `db/media.sql` gives every older file `created_at + 90
+  days` on each api start. Only the file goes (services/retention.py); transcripts and results
+  stay. Do not bring back a "forever" option.
 - **Server is Rocky Linux 8, SELinux enforcing.** Bind mounts need `:z` (set). systemd services
   can't read an `EnvironmentFile` under `/home` (home_t) — the webhook secret lives in `/etc`.
   `python3` is 3.9; use `python3.11`.
@@ -1085,6 +1107,17 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   (metadata bulk, sampling, the iframe page, its deploy) was delegated to the Irao session.
   **Not done:** the CRM comparison (AI-filled CRM vs the operator's own CRM fields — both are
   now stored); operator access; reports for CQ's own workspace page.
+- **2026-12-08 (later) — the report widget holds the settings; no audio outlives 90 days.** The
+  owner rejected the split the first version made (IRAO had its own settings page, sampling and run
+  bookkeeping). Decided in a second grilling, then corrected ("only one parameter stays in IRAO"):
+  IRAO picks the calls with one setting and sends at a fixed 01:30; CQ's widget holds checks,
+  mode, daily maximum (default 300), audio days, rubric, runs; `can_edit` per person; results
+  stay in CQ; **no audio of any kind is kept longer than 90 days** and older audio was deleted
+  after the deploy. Built as §3/§4 describe; the IRAO side (one-row `cq_config`, `CqIntake.php`,
+  migration `m261208_120000_cq_intake` that drops the old CQ tables) was written from this
+  session. **Not done:** no "analyse this call" on demand (the owner chose a fixed nightly time);
+  the IRAO deploy (git pull, migrate, `cq.apiKey`) is the owner's; nothing has run end to end
+  against IRAO's real PBX yet.
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.

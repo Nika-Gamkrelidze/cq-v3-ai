@@ -70,7 +70,7 @@ export function BulkTab({ on, gen }: { on: boolean; gen: number }) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
   const [result, setResult] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
-  // How long the audio of a bulk-analysed call is kept (0 = forever); results always stay.
+  // How long the audio of a bulk-analysed call is kept (7-90 days); results always stay.
   const [audioDays, setAudioDays] = useState('');
   const [savedDays, setSavedDays] = useState<number | null>(null);
 
@@ -312,7 +312,7 @@ export function BulkTab({ on, gen }: { on: boolean; gen: number }) {
         <h3 style={{ marginTop: 0 }}>{t('bk.audio.title')}</h3>
         <div className="hint" style={{ marginTop: 0 }}>{t('bk.audio.hint')}</div>
         <div className="inline" style={{ gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-          <input type="number" min={0} max={3650} value={audioDays} style={{ width: 120 }}
+          <input type="number" min={7} max={90} value={audioDays} style={{ width: 120 }}
                  disabled={!ws.canConfigure || savedDays === null} aria-label={t('bk.audio.title')}
                  onChange={e => setAudioDays(e.target.value)} />
           <span>{t('bk.audio.days')}</span>

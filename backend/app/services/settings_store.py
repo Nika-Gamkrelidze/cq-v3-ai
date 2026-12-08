@@ -250,12 +250,29 @@ async def set_anonymous_config(patch: dict) -> None:
 # its operator already chose rather than snapping back to the default.
 # ---------------------------------------------------------------------------
 STORAGE_KEY = "storage"
-STORAGE_DEFAULTS = {"retention_days": 30}   # 0 = keep forever (see ANON_DEFAULTS)
+STORAGE_DEFAULTS = {"retention_days": 30}
+# No stored audio outlives 90 days (media.MAX_DAYS, decided 2026-12-08); "keep forever" (0)
+# is no longer a choice. A stored 0 or a larger number from before reads as 90.
+STORAGE_MAX_DAYS = 90
 
 
 def _retention_days(value) -> int:
-    """A non-negative whole number of days. Raises ValueError for anything else, so a bad
-    admin input is refused at the door instead of becoming a deadline the purge misreads."""
+    """A whole number of days from 1 to STORAGE_MAX_DAYS. Raises ValueError for anything else,
+    so a bad admin input is refused at the door instead of becoming a deadline the purge
+    misreads."""
+    if isinstance(value, bool):
+        raise ValueError("retention_days must be a number of days")
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("retention_days must be a number of days") from None
+    if not 1 <= days <= STORAGE_MAX_DAYS:
+        raise ValueError(f"retention_days must be from 1 to {STORAGE_MAX_DAYS} days")
+    return days
+
+
+def _stored_retention_days(value) -> int:
+    """A value already stored: an old 0 ("forever") or anything above the cap reads as the cap."""
     if isinstance(value, bool):
         raise ValueError("retention_days must be a number of days")
     try:
@@ -264,7 +281,7 @@ def _retention_days(value) -> int:
         raise ValueError("retention_days must be a number of days") from None
     if days < 0:
         raise ValueError("retention_days cannot be negative")
-    return days
+    return STORAGE_MAX_DAYS if days == 0 else min(days, STORAGE_MAX_DAYS)
 
 
 async def get_storage_config() -> dict:
@@ -275,7 +292,7 @@ async def get_storage_config() -> dict:
         ov = {"retention_days": (await get_anonymous_config()).get("retention_days")}
     cfg = dict(STORAGE_DEFAULTS)
     try:
-        cfg["retention_days"] = _retention_days(ov["retention_days"])
+        cfg["retention_days"] = _stored_retention_days(ov["retention_days"])
     except ValueError:
         log.warning("storage.retention_days is not a valid number (%r); using default",
                     ov.get("retention_days"))

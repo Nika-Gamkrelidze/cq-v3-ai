@@ -153,7 +153,21 @@ function TenantRows({
   onDelete: () => void;
   onChanged: () => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  /* The tenant's embedded call report, with edit rights, in a new tab (decided 2026-12-08: the
+     analysis settings live only in that widget, so CQ support needs a way in). The tab is opened
+     before the request so the browser does not treat it as an unasked-for popup. */
+  const openReport = async () => {
+    const w = window.open('about:blank', '_blank');
+    try {
+      const r = await adminSend<{ url: string }>('POST', `/admin/reports/${tenant.id}/link`, { lang });
+      if (w) { w.opener = null; w.location.href = r.url; } else window.location.href = r.url;
+    } catch (e) {
+      w?.close();
+      if (e instanceof SessionExpired) return;
+      toast(errText(e, t), 'err');
+    }
+  };
   return (
     <>
       <tr>
@@ -167,6 +181,7 @@ function TenantRows({
           <button className="ghost" type="button" onClick={() => onShow('key')}>{t('btn.apikey')}</button>
           <button className="ghost" type="button" onClick={() => onShow('users')}>{t('btn.users')}</button>
           <button className="ghost" type="button" onClick={() => onShow('edit')}>{t('kba.edit')}</button>
+          <button className="ghost" type="button" onClick={() => void openReport()}>{t('adm.openreport')}</button>
           <button className="danger" type="button" onClick={onDelete}>{t('btn.delete')}</button>
         </td>
       </tr>

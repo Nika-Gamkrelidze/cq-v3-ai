@@ -370,7 +370,8 @@ export const en: Dict = {
   'pb.storage.heading': 'Stored recordings',
   'pb.storage.desc': 'One retention period for every stored recording and TTS clip — anonymous visitors, tenants and registered accounts alike.',
   'pb.storage.days': 'Keep recordings for (days)',
-  'pb.storage.hint': '0 keeps them indefinitely. An anonymous visitor’s row is stripped in full; a tenant’s or an account’s row keeps its transcript and results and loses only the audio file.',
+  'adm.openreport': 'Open report',
+  'pb.storage.hint': '1 to 90 days: no audio is kept longer than 90 days. An anonymous visitor’s row is stripped in full; a tenant’s or an account’s row keeps its transcript and results and loses only the audio file.',
   'pb.storage.moved': 'Retention moved to the Storage tab: one number now covers every stored recording, not only anonymous ones.',
 
   'pb.defrubric.heading': 'Default rubric',
@@ -723,7 +724,8 @@ export const ka: Dict = {
   'pb.storage.heading': 'შენახული ჩანაწერები',
   'pb.storage.desc': 'ერთი შენახვის ვადა ყველა შენახული ჩანაწერისა და TTS ფაილისთვის — ანონიმური ვიზიტორების, ტენანტებისა და რეგისტრირებული ანგარიშებისთვის ერთნაირად.',
   'pb.storage.days': 'ჩანაწერების შენახვა (დღე)',
-  'pb.storage.hint': '0 ნიშნავს უვადოდ შენახვას. ანონიმური ვიზიტორის ჩანაწერი მთლიანად იშლება; ტენანტისა და ანგარიშის ჩანაწერს რჩება ტრანსკრიპტი და შედეგები, კარგავს მხოლოდ აუდიოფაილს.',
+  'adm.openreport': 'ანგარიშის გახსნა',
+  'pb.storage.hint': '1-დან 90 დღემდე: არცერთი აუდიო 90 დღეზე მეტხანს არ ინახება. ანონიმური ვიზიტორის ჩანაწერი მთლიანად იშლება; ტენანტისა და ანგარიშის ჩანაწერს რჩება ტრანსკრიპტი და შედეგები, კარგავს მხოლოდ აუდიოფაილს.',
   'pb.storage.moved': 'შენახვის ვადა გადავიდა ჩანართში „შენახვა“: ერთი რიცხვი ახლა ყველა შენახულ ჩანაწერზე ვრცელდება, არა მხოლოდ ანონიმურზე.',
 
   'pb.defrubric.heading': 'ნაგულისხმევი რუბრიკა',
@@ -1076,7 +1078,8 @@ export const ru: Dict = {
   'pb.storage.heading': 'Сохранённые записи',
   'pb.storage.desc': 'Один срок хранения для всех сохранённых записей и клипов TTS — и для анонимных посетителей, и для тенантов, и для зарегистрированных аккаунтов.',
   'pb.storage.days': 'Хранить записи (дней)',
-  'pb.storage.hint': '0 — хранить бессрочно. Запись анонимного посетителя удаляется целиком; у тенанта и у аккаунта остаются расшифровка и результаты, теряется только аудиофайл.',
+  'adm.openreport': 'Открыть отчёт',
+  'pb.storage.hint': 'От 1 до 90 дней: никакое аудио не хранится дольше 90 дней. Запись анонимного посетителя удаляется целиком; у тенанта и у аккаунта остаются расшифровка и результаты, теряется только аудиофайл.',
   'pb.storage.moved': 'Срок хранения перенесён во вкладку «Хранение»: одно число теперь охватывает все сохранённые записи, а не только анонимные.',
 
   'pb.defrubric.heading': 'Рубрика по умолчанию',
