@@ -464,11 +464,31 @@ async def runs(client_id: str, days: int = RUNS_DAYS) -> dict:
 
 
 # ---- re-score a period -------------------------------------------------------------------------------
+# The checks the rubric's measured rows read (scoring.SYSTEM_DIMENSIONS): the fact-check feeds
+# "Knowledge Base fact check", the tone check "Courtesy & empathy".
+MEASURED = ("factcheck", "semantic")
+
+_HAS_CHECK_SQL = {
+    "factcheck": "j.kb_check IS NOT NULL",
+    # The WORDS judged, i.e. some speaker has a `text` verdict: a voice-only tone pass from
+    # the workbench has no politeness for the courtesy row to read.
+    "semantic": """EXISTS (SELECT 1 FROM jsonb_array_elements(
+                       CASE WHEN jsonb_typeof(j.semantic -> 'speakers') = 'array'
+                            THEN j.semantic -> 'speakers' ELSE '[]'::jsonb END) sp
+                    WHERE jsonb_typeof(sp -> 'text') = 'object')""",
+}
+
+
 async def start_rescore(client_id: str, start: str, end: str, actor: str) -> dict:
     """Score again, with the current rubric, every call of the period that was scored before,
-    from its stored transcript (the audio may be gone). One unit per call. A run of origin
-    'rescore' does the work, so cq-worker treats it like any bulk run (Economy or Now from the
-    settings)."""
+    from its stored transcript (the audio may be gone). A run of origin 'rescore' does the work,
+    so cq-worker treats it like any bulk run (Economy or Now from the settings).
+
+    A call that lacks a measured check the Settings have ticked (MEASURED) gets it first, since
+    the score reads it: calls analysed before the fact-check was ticked would otherwise keep a
+    "not scored" row through every re-score, with no way to fill it (GPI, 2026-12-09). One unit
+    per call, plus one per check added; a check the plan's limit cannot pay for is skipped.
+    """
     try:
         s, e = date.fromisoformat(start), date.fromisoformat(end)
     except (TypeError, ValueError):
@@ -479,8 +499,11 @@ async def start_rescore(client_id: str, start: str, end: str, actor: str) -> dic
         raise IntakeError(400, "Choose at most a year.")
     principal = workspace(client_id)
     settings = await get_settings(client_id)
+    fill = [c for c in MEASURED if c in settings["checks"]]
+    if "factcheck" in fill and not await bulk._has_kb(client_id):
+        fill.remove("factcheck")      # ticked, then the knowledge base was emptied
     try:
-        mode, _ = await bulk.validate(principal, settings["mode"], ["score"])
+        mode, run_checks = await bulk.validate(principal, settings["mode"], [*fill, "score"])
     except bulk.BulkError as exc:
         raise _from_bulk(exc) from exc
     except HTTPException as exc:
@@ -492,8 +515,9 @@ async def start_rescore(client_id: str, start: str, end: str, actor: str) -> dic
         if busy:
             raise IntakeError(409, "A re-score is still running. Wait until it has finished.",
                               "busy")
+        has = "".join(f", {_HAS_CHECK_SQL[c]} AS has_{c}" for c in fill)
         jobs = await conn.fetch(
-            """SELECT j.id, j.filename FROM audio_jobs j
+            f"""SELECT j.id, j.filename{has} FROM audio_jobs j
                  LEFT JOIN call_meta m ON m.client_id = j.client_id AND m.job_id = j.id
                 WHERE j.client_id = $1::uuid AND j.scoring IS NOT NULL
                   AND COALESCE(j.transcript, '') <> ''
@@ -511,21 +535,38 @@ async def start_rescore(client_id: str, start: str, end: str, actor: str) -> dic
         run = await conn.fetchval(
             f"""INSERT INTO bulk_runs (client_id, name, mode, checks, role, created_by, origin,
                                        status)
-                VALUES ($1, $2, $3, ARRAY['score']::text[], 'owner', $4, '{RESCORE}', 'open')
+                VALUES ($1, $2, $3, $4::text[], 'owner', $5, '{RESCORE}', 'open')
                 RETURNING id""",
-            client_id, f"Re-score {s.isoformat()} to {e.isoformat()}", mode, actor)
-    added, stopped = 0, None
+            client_id, f"Re-score {s.isoformat()} to {e.isoformat()}", mode, run_checks, actor)
+    added, filled, stopped = 0, 0, None
     for j in jobs:
         try:
-            await limits.reserve(principal, "analyses")
+            await limits.reserve(principal, "analyses")          # the score
         except HTTPException as exc:
             stopped = str(exc.detail)
             break
+        # Checks the call already has are marked finished, so the worker runs only the rest.
+        states = {c: {"status": "skipped", "error": "Kept: the call already has it."}
+                  for c in fill if j[f"has_{c}"]}
+        for c in fill:
+            if c in states:
+                continue
+            if stopped is None:
+                try:
+                    await limits.reserve(principal, "analyses")
+                    filled += 1
+                    continue
+                except HTTPException as exc:
+                    stopped = str(exc.detail)
+            states[c] = {"status": "skipped", "error": "Not run: the plan's limit is reached."}
         async with pool().acquire() as conn:
             await conn.execute(
-                "INSERT INTO bulk_items (run_id, client_id, job_id, filename) "
-                "VALUES ($1, $2, $3, $4)", run, client_id, j["id"], j["filename"] or "call")
+                "INSERT INTO bulk_items (run_id, client_id, job_id, filename, checks) "
+                "VALUES ($1, $2, $3, $4, $5::jsonb)",
+                run, client_id, j["id"], j["filename"] or "call", json.dumps(states))
         added += 1
+        if stopped:
+            break
     async with pool().acquire() as conn:
         if added:
             await conn.execute("UPDATE bulk_runs SET status = 'running', started_at = now() "
@@ -535,10 +576,11 @@ async def start_rescore(client_id: str, start: str, end: str, actor: str) -> dic
                                "WHERE id = $1 AND client_id = $2", run, client_id)
         await _log(conn, client_id, actor, "rescore",
                    {"from": s.isoformat(), "to": e.isoformat(), "calls": added,
-                    "stopped": stopped})
+                    "checks_added": filled, "stopped": stopped})
     if not added:
         raise IntakeError(429, stopped or "The plan's limit is reached.", "limit")
-    return {"run_id": str(run), "calls": added, "of": len(jobs), "stopped": stopped}
+    return {"run_id": str(run), "calls": added, "of": len(jobs), "checks_added": filled,
+            "stopped": stopped}
 
 
 async def rescores(client_id: str, limit: int = 5) -> list[dict]:

@@ -188,6 +188,8 @@ export interface ScoreDimension {
   /** Set by `apply_manual_scores` when a reviewer overrode the model's number. */
   edited?: boolean;
   ai_score?: number | null;
+  /** A measured row's reason code (lib/scoreWhy.ts). */
+  why?: { code?: string | null; n?: number | null } | null;
 }
 
 export interface Scorecard {

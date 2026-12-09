@@ -176,7 +176,10 @@ Dates are the calls' own start times in Tbilisi time.
   changes. A change applies to calls scored from then on; old scorecards keep the version they
   were scored with (`config_version`). **Score a period again**: every scored call of the period,
   with the current rubric, from the stored transcripts (works after the audio is gone), one unit
-  per call, one re-score at a time.
+  per call, one re-score at a time. A call that lacks a fact-check or a tone check ticked in
+  Settings gets it first, one unit each, because the measured rows read them (calls analysed
+  before the fact-check was ticked would otherwise keep a "not scored" fact-check row for ever);
+  the summary and the CRM form are not run by a re-score.
 * Every change (settings, rubric, re-score) is listed under Settings with the name from the link.
 
 A view-only link shows the same tabs without the controls.
@@ -205,4 +208,5 @@ saved on IRAO's side"):
   workbench, API, text-to-speech). The Storage setting is 1-90 days, a workspace's audio days
   7-90; "keep forever" is gone, and audio already older than 90 days was deleted after the deploy
   (transcripts and results stay).
-* A rubric change scores new calls only; an editor can re-score a period (one unit per call).
+* A rubric change scores new calls only; an editor can re-score a period (one unit per call,
+  plus one per missing fact-check or tone check).

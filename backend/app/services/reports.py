@@ -444,7 +444,7 @@ def _scorecard(scoring) -> dict | None:
         if not isinstance(d, dict):
             continue
         dims.append({k: d.get(k) for k in ("key", "name", "score", "weight", "rationale",
-                                           "evidence", "source")})
+                                           "evidence", "source", "why")})
     return {"weighted_total": s.get("weighted_total"), "scored_weight": s.get("scored_weight"),
             "unscored": s.get("unscored") or [], "dimensions": dims}
 

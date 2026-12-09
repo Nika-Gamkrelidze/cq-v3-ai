@@ -169,7 +169,12 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   computes weighted total + per-dimension contribution. Renders as a scorecard in the tenant portal.
   Two dimensions are **SYSTEM** dimensions (`scoring.SYSTEM_DIMENSIONS`, marked `source`):
   `kb_factcheck` is scored from the KB fact-check's `accuracy_score` and `agent_courtesy` from
-  the tone analyser's per-speaker `politeness` for `role == "agent"`. They are invisible to the
+  the tone analyser's per-speaker politeness for `role == "agent"`, which the tone record keeps
+  at `speakers[].text.politeness` (until 2026-12-09 the scorer read `speakers[].politeness`,
+  where it never is, and courtesy was unscored on every production call). Each measured row
+  stores a reason code `why` (`fc_measured | fc_no_claims | fc_not_run | tone_measured |
+  tone_no_agent | tone_not_run`) that the scorecards translate (`lib/scoreWhy.ts`, `sc.why.*`):
+  "not run" and "nothing to check" are different facts. They are invisible to the
   model (no tokens re-judging a measurement), scored by code, and the tenant owns **only the
   weight** — the name and guidance are replaced on save, because provenance is the point. Both
   are frequently NOT APPLICABLE; see §4.
@@ -420,7 +425,8 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   a placeholder item (`receiving`) taken under a per-workspace advisory lock enforces the
   widget's daily maximum. Widget tabs Runs / Settings (`report_settings`: checks, mode,
   `daily_max` 300; audio days) / Rubric (+ "score a period again" = a run of `origin =
-  'rescore'`, one unit per call); calls list `scope=all` with each call's state. A link's
+  'rescore'`: first the fact-check / tone check ticked in Settings that a call lacks, one unit
+  each, then the score, one unit per call); calls list `scope=all` with each call's state. A link's
   `can_edit` (tenant's server decides per person) gates every change; changes go to
   `report_changes` under the link's `user`; the console's tenant list has **Open report**
   (`POST /admin/reports/{tenant_id}/link`, edit rights, "CQ superadmin"). Results stay in CQ.

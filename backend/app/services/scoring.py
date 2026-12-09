@@ -175,16 +175,25 @@ def agent_politeness(semantic: dict | None) -> int | None:
     None whenever the analyser has not run, found no agent, or gave no number — never 0.
     A missing measurement is not a bad one, and `build_result` drops an unscored dimension out
     of the weighting rather than scoring it zero.
+
+    The tone record (`semantic.analyse`) keeps a speaker's role at the top and the verdict on
+    their WORDS under `text`: `{"role": "agent", "text": {"politeness": 92, ...}, "voice": …}`.
+    Until 2026-12-09 this read `politeness` at the top, where the record has none, so the
+    courtesy row was "not scored" on every call in production. A number at the top (a record
+    built by hand) is still read.
     """
     if not isinstance(semantic, dict):
         return None
-    for sp in (semantic.get("speakers") or []):
+    speakers = semantic.get("speakers")
+    for sp in (speakers if isinstance(speakers, list) else []):
         if not isinstance(sp, dict) or str(sp.get("role") or "").strip().lower() != "agent":
             continue
+        text = sp.get("text") if isinstance(sp.get("text"), dict) else {}
+        raw = text.get("politeness", sp.get("politeness"))
         try:
-            return max(0, min(100, int(round(float(sp.get("politeness"))))))
+            return max(0, min(100, int(round(float(raw)))))
         except (TypeError, ValueError):
-            return None
+            continue
     return None
 
 
@@ -217,35 +226,52 @@ def system_scores(*, kb_check: dict | None = None, semantic: dict | None = None)
     """
     acc = factcheck_accuracy(kb_check)
     pol = agent_politeness(semantic)
+    fc_why = _factcheck_why(kb_check, acc)
+    tone_why = ({"code": "tone_measured"} if pol is not None else
+                {"code": "tone_no_agent"} if isinstance(semantic, dict) else
+                {"code": "tone_not_run"})
     return {
         SYSTEM_DIMENSIONS["factcheck"]["key"]: {
             "score": acc,
-            "rationale": _factcheck_rationale(kb_check, acc),
+            "rationale": _WHY_TEXT[fc_why["code"]].format(score=acc, n=fc_why.get("n", 0)),
+            "why": fc_why,
             "evidence": [],
         },
         SYSTEM_DIMENSIONS["sentiment"]["key"]: {
             "score": pol,
-            "rationale": ("Politeness of the agent's own wording, from the tone analyser."
-                          if pol is not None else
-                          "Not scored: the tone analyser has not run on this recording, or it "
-                          "could not tell which speaker is the agent."),
+            "rationale": _WHY_TEXT[tone_why["code"]],
+            "why": tone_why,
             "evidence": [],
         },
     }
 
 
-def _factcheck_rationale(kb_check: dict | None, score: int | None) -> str:
+# Why a measured row has the number it has, as a code the screens translate (`sc.why.<code>`
+# in the frontend dictionaries) — the stored English `rationale` is for the API and the logs.
+# "not run" and "nothing to check" are different facts and must stay different words: the
+# report once told a workspace WITH a knowledge base that it had none, when the fact-check had
+# simply not been chosen for those calls.
+_WHY_TEXT = {
+    "fc_measured": "{score}% of the {n} checkable claim(s) in this call are supported by the "
+                   "knowledge base.",
+    "fc_no_claims": "Not scored: nothing in this call could be checked against the knowledge "
+                    "base.",
+    "fc_not_run": "Not scored: the knowledge-base fact-check has not run on this call.",
+    "tone_measured": "Politeness of the agent's own wording, from the tone analyser.",
+    "tone_no_agent": "Not scored: the tone analyser could not tell which speaker is the agent.",
+    "tone_not_run": "Not scored: the tone analyser has not run on this call.",
+}
+
+
+def _factcheck_why(kb_check: dict | None, score: int | None) -> dict:
+    if not isinstance(kb_check, dict):
+        return {"code": "fc_not_run"}
     if score is None:
-        if not isinstance(kb_check, dict):
-            return ("Not scored: no fact-check for this recording — the workspace has no "
-                    "knowledge base, or the check has not run.")
-        return ("Not scored: nothing in this call could be checked against the knowledge "
-                "base, so there is no accuracy to report.")
+        return {"code": "fc_no_claims"}
     counts = kb_check.get("counts") if isinstance(kb_check.get("counts"), dict) else {}
     verifiable = sum(int(counts.get(k) or 0)
                      for k in ("supported", "partially_supported", "contradicted"))
-    return (f"{score}% of the {verifiable} checkable claim(s) in this call are supported by "
-            f"the knowledge base.")
+    return {"code": "fc_measured", "n": verifiable}
 
 
 def normalize_dimensions(dimensions) -> list[dict]:
@@ -568,6 +594,8 @@ def build_result(dims: list[dict], by_key: dict, version, operator_speaker: str,
             # months later, and what lets the UI say where the number came from instead of
             # showing a bare score with no evidence and no explanation.
             out["source"] = d["source"]
+            if isinstance(raw.get("why"), dict):
+                out["why"] = raw["why"]
         out_dims.append(out)
         lanes.append({"key": d["key"], "name": d["name"], "score": score, "spans": spans})
     return {

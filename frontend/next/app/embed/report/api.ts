@@ -3,6 +3,7 @@
    read-only session, and sends that session as `X-Report-Token` — held in memory only, so it dies
    with the page. */
 
+import { type ScoreWhy } from '@/lib/scoreWhy';
 import { apiBase } from '@/lib/session';
 
 let token = '';
@@ -105,6 +106,7 @@ export interface Calls { page: number; page_size: number; total: number; scope?:
 export interface Dimension {
   key: string; name: string; score: number | null; weight: number | null;
   rationale?: string | null; evidence?: unknown; source?: string | null;
+  why?: ScoreWhy | null;
 }
 export interface CallDetail {
   id: string; at: string; language: string | null; duration_s: number | null;

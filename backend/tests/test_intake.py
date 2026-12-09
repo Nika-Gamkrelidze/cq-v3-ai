@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from app.config import settings
-from app.services import call_meta, intake, media
+from app.services import bulk, call_meta, intake, media
 from conftest import sql
 
 TBILISI = intake.TZ
@@ -223,3 +223,83 @@ def test_a_night_from_the_tenants_system_and_the_widget(api, ws, media_tmp):
     assert api.get("/reports/runs", headers=other).json()["days"] == []
     assert api.get("/reports/settings", headers=other).json()["is_default"] is True
     assert _audio(api, b["key"], "n-1").json()["status"] == "queued"   # its own n-1, its own run
+
+
+def test_a_rescore_first_runs_the_measured_checks_a_call_is_missing(api, ws):
+    """GPI, 2026-12-09: ten calls ran with tone + score; the fact-check was ticked after they
+    finished. "Score a period again" re-scored from the stored results only, so the fact-check
+    row said "not scored" for ever. Now a re-score runs the measured checks the Settings have
+    ticked and the call lacks, one unit each, then scores; what the call has is kept."""
+    a, b = ws["a"], ws["b"]
+    today = datetime.now(TBILISI).date()
+    words = {"speakers": [{"speaker": "speaker_0", "role": "agent", "voice": None,
+                           "text": {"politeness": 90, "overall": "polite", "flags": [], "rationale": "r"}}]}
+    voice_only = {"speakers": [{"speaker": "speaker_0", "role": "agent", "text": None,
+                                "voice": {"voice": "calm"}}]}
+    kb = {"accuracy_score": 80, "counts": {"supported": 4, "contradicted": 1}}
+    scored = json.dumps({"weighted_total": 70, "dimensions": []})
+
+    async def _setup(conn, cid, rows):
+        doc = await conn.fetchval(
+            "INSERT INTO kb_documents (client_id, doc_type, title, status) "
+            "VALUES ($1, 'policy', 'Rules', 'ready') RETURNING id", cid)
+        await conn.execute("INSERT INTO kb_chunks (document_id, client_id, content, chunk_index) "
+                           "VALUES ($1, $2, 'A rule.', 0)", doc, cid)
+        ids = []
+        for i, (kb_check, semantic) in enumerate(rows):
+            ids.append(await conn.fetchval(
+                """INSERT INTO audio_jobs (client_id, status, filename, transcript, scoring,
+                                           kb_check, semantic, created_at)
+                   VALUES ($1, 'done', $2, 'Agent: hello.', $3::jsonb, $4::jsonb, $5::jsonb,
+                           now() - make_interval(mins => $6))
+                   RETURNING id""",
+                cid, f"call-{i}.mp3", scored, json.dumps(kb_check) if kb_check else None,
+                json.dumps(semantic) if semantic else None, 30 - i))
+        return ids
+
+    rows = [(kb, words), (None, voice_only), (None, None)]
+    jobs = sql(lambda c: _setup(c, uuid.UUID(a["client_id"]), rows))
+    editor, _ = _link(api, a["key"], user="Nika", can_edit=True)
+    r = api.put("/reports/settings", headers=editor,
+                json={"checks": ["factcheck", "semantic", "summary", "score"], "mode": "now"})
+    assert r.status_code == 200, r.text
+    body = {"from": (today - timedelta(days=1)).isoformat(), "to": today.isoformat()}
+    started = api.post("/reports/rescore", headers=editor, json=body)
+    assert started.status_code == 201, started.text
+    assert (started.json()["calls"], started.json()["checks_added"], started.json()["stopped"]) ==         (3, 4, None)
+
+    def items(run_id):
+        run = sql(lambda c: c.fetchrow("SELECT checks FROM bulk_runs WHERE id = $1::uuid", run_id))
+        got = sql(lambda c: c.fetch("SELECT job_id, checks FROM bulk_items WHERE run_id = $1::uuid",
+                                    run_id))
+        return list(run["checks"]), {g["job_id"]: bulk._checks_of(g["checks"]) for g in got}
+
+    run_checks, by_job = items(started.json()["run_id"])
+    # The summary is ticked too, but the score does not read it: a re-score never runs it.
+    assert run_checks == ["factcheck", "semantic", "score"]
+    # What the worker will run per call — the very line bulk._run_item uses.
+    todo = {j: [c for c in bulk.FIRST if c in run_checks and not bulk._finished(by_job[j], c)]
+            for j in jobs}
+    assert todo == {jobs[0]: [], jobs[1]: ["factcheck", "semantic"],
+                    jobs[2]: ["factcheck", "semantic"]}
+    assert by_job[jobs[0]]["factcheck"]["error"].startswith("Kept")
+    log = api.get("/reports/settings", headers=editor).json()["changes"][0]
+    assert log["what"] == "rescore" and log["detail"]["checks_added"] == 4
+
+    # A plan with 3 units left: call 0's score, call 1's score and fact-check; its tone check
+    # is skipped (not paid for) and the run stops there — nothing is paid for and not run.
+    jobs_b = sql(lambda c: _setup(c, uuid.UUID(b["client_id"]), rows))
+    sql(lambda c: c.execute("UPDATE clients SET settings = COALESCE(settings, '{}'::jsonb) || "
+                            "'{\"max_analyses_per_day\": 3}'::jsonb WHERE id = $1",
+                            uuid.UUID(b["client_id"])))
+    editor_b, _ = _link(api, b["key"], user="Nika", can_edit=True)
+    assert api.put("/reports/settings", headers=editor_b,
+                   json={"checks": ["factcheck", "semantic", "score"]}).status_code == 200
+    started = api.post("/reports/rescore", headers=editor_b, json=body)
+    assert started.status_code == 201, started.text
+    out = started.json()
+    assert (out["calls"], out["of"], out["checks_added"]) == (2, 3, 1) and out["stopped"]
+    run_checks, by_job = items(out["run_id"])
+    assert set(by_job) == {jobs_b[0], jobs_b[1]}
+    assert [c for c in bulk.FIRST if c in run_checks and not bulk._finished(by_job[jobs_b[1]], c)]         == ["factcheck"]
+    assert "limit" in by_job[jobs_b[1]]["semantic"]["error"]

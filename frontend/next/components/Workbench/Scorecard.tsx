@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { type ScoreBands } from '@/lib/aiShapes';
 import { normalizeScore } from '@/lib/rubricMath';
+import { scoreWhy } from '@/lib/scoreWhy';
 import { apiGet, apiMessage, type Scope } from '@/lib/session';
 import { useI18n } from '@/lib/useI18n';
 import { isUnauthorized, patchJson } from './api';
@@ -225,7 +226,7 @@ function Dimension({
         {t('sc.weight')} {dim.weight ?? '—'}% · {t('sc.contribution')} {dim.contribution ?? '—'}
       </div>
       <ScoreBar value={score} bands={bands} />
-      {dim.rationale ? <div className="hint" style={{ marginTop: 6 }}>{dim.rationale}</div> : null}
+      {scoreWhy(dim, t) ? <div className="hint" style={{ marginTop: 6 }}>{scoreWhy(dim, t)}</div> : null}
       {evidence.length > 0 && (
         <div className="sc-evid">
           {evidence.map((e, i) => {

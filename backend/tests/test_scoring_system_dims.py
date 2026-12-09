@@ -57,6 +57,43 @@ def test_courtesy_reads_the_agent_not_the_customer():
     assert scoring.agent_politeness(tone) == 94
 
 
+def test_courtesy_reads_the_record_the_tone_analyser_actually_stores():
+    """`semantic.analyse` keeps the role at the top and the verdict on the words under `text`.
+    The tests above were written with `politeness` at the top, the record never had it there,
+    and the courtesy row was "not scored" on every production call until 2026-12-09.
+    `test_semantic.py::test_the_rubric_courtesy_row_reads_this_record` ties the two modules."""
+    tone = {"speakers": [
+        {"speaker": "speaker_1", "role": "customer", "voice": None,
+         "text": {"politeness": 45, "overall": "curt", "flags": [], "rationale": "r"}},
+        {"speaker": "speaker_0", "role": "agent", "voice": None,
+         "text": {"politeness": 92, "overall": "polite", "flags": [], "rationale": "r"}},
+    ]}
+    assert scoring.agent_politeness(tone) == 92
+    got = scoring.system_scores(semantic=tone)[CO]
+    assert got["score"] == 92 and got["why"] == {"code": "tone_measured"}
+    # an agent whose words were not judged (a voice-only pass) is no measurement
+    assert scoring.agent_politeness({"speakers": [{"role": "agent", "text": None}]}) is None
+    # a second agent row with a number is still found after one without
+    assert scoring.agent_politeness({"speakers": [
+        {"role": "agent", "text": None}, {"role": "agent", "text": {"politeness": 70}}]}) == 70
+
+
+def test_each_measured_row_says_why_as_a_code_the_screens_translate():
+    """"Not run" and "nothing to check" are different facts. The report once told a workspace
+    WITH a knowledge base that it had none: the fact-check had only not been chosen."""
+    def why(**kw):
+        got = scoring.system_scores(**kw)
+        return got[FC]["why"], got[CO]["why"]
+    assert why() == ({"code": "fc_not_run"}, {"code": "tone_not_run"})
+    assert why(kb_check={"accuracy_score": None, "counts": {"not_in_kb": 3}},
+               semantic={"speakers": [{"role": "customer", "text": {"politeness": 80}}]}) == (
+        {"code": "fc_no_claims"}, {"code": "tone_no_agent"})
+    assert why(kb_check={"accuracy_score": 75, "counts": {"supported": 2, "partially_supported": 1,
+                                                          "contradicted": 1, "not_in_kb": 9}})[0]         == {"code": "fc_measured", "n": 4}
+    assert "has not run" in scoring.system_scores()[FC]["rationale"]
+    assert "no knowledge base" not in scoring.system_scores()[FC]["rationale"]
+
+
 def test_courtesy_is_none_when_there_is_no_agent_or_no_pass():
     assert scoring.agent_politeness(None) is None
     assert scoring.agent_politeness({"speakers": []}) is None
@@ -107,8 +144,10 @@ def test_an_unmeasured_dimension_drops_out_and_the_rest_renormalise():
     assert sorted(res["unscored"]) == sorted([FC, CO])
     # The displayed weight is still the share of the WHOLE rubric the tenant configured.
     assert got[FC]["weight"] == 30.0
-    # ...and it says why in words, rather than leaving a bare dash.
-    assert "no knowledge base" in got[FC]["rationale"] or "has not run" in got[FC]["rationale"]
+    # ...and it says why, in words and as a code the scorecard translates, not a bare dash.
+    assert "has not run" in got[FC]["rationale"] and got[FC]["why"] == {"code": "fc_not_run"}
+    assert got[CO]["why"] == {"code": "tone_not_run"}
+    assert "why" not in got["greeting"]           # only a measured row carries one
 
 
 def test_zero_is_a_real_score_and_is_not_treated_as_absent():

@@ -8,6 +8,7 @@ import {
   absolute, get, type CallDetail, type CallRow, type Calls, type GroupRow, type Groups,
   type Params, type Summary,
 } from './api';
+import { scoreNotRun, scoreWhy } from '@/lib/scoreWhy';
 import s from './report.module.css';
 
 export type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -408,7 +409,8 @@ export function CallView({ id, t, weak, onBack }: { id: string; t: T; weak: numb
                     <span>{d.name} <span className={s.muted}>· {t('rep.d.weight', { n: fmt(d.weight, 0) })}</span></span>
                     <span className={scoreClass(d.score, weak)}>{d.score === null ? t('rep.d.notscored') : fmt(d.score)}</span>
                   </div>
-                  {d.rationale ? <div className={s.dimWhy}>{d.rationale}</div> : null}
+                  {scoreWhy(d, t) ? <div className={s.dimWhy}>{scoreWhy(d, t)}</div> : null}
+                  {scoreNotRun(d) ? <div className={`${s.dimWhy} ${s.muted}`}>{t('rep.d.notrun')}</div> : null}
                 </div>
               ))}
               {!c.scorecard?.dimensions?.length ? <div className={s.muted}>—</div> : null}

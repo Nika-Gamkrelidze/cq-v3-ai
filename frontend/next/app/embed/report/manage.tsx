@@ -339,8 +339,9 @@ function RescoreCard({ t, edit }: { t: T; edit: boolean }) {
     setBusy(true);
     setNote(null);
     try {
-      const r = await send<{ calls: number }>('POST', '/reports/rescore', { from, to });
-      setNote({ kind: 'ok', text: t('rep.res.started', { n: r.calls }) });
+      const r = await send<{ calls: number; checks_added?: number }>('POST', '/reports/rescore', { from, to });
+      const m = r.checks_added || 0;
+      setNote({ kind: 'ok', text: m ? t('rep.res.started_fill', { n: r.calls, m }) : t('rep.res.started', { n: r.calls }) });
       setTick(n => n + 1);
     } catch (e) {
       setNote({ kind: 'err', text: errorText(e, t) });

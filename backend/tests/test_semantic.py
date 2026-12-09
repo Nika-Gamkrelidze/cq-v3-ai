@@ -391,6 +391,16 @@ async def test_speakers_combine_the_text_and_voice_verdicts(fake):
     assert s1["voice"] == {"voice": "aggressive", "share_bad": 0.667, "share_good": 0.0}
 
 
+async def test_the_rubric_courtesy_row_reads_this_record(fake):
+    """The producer and the consumer of the agent's politeness, joined: the rubric's courtesy
+    row read the wrong place in this record for months and was never scored."""
+    from app.services import scoring
+    out = await run(fake)
+    key = scoring.SYSTEM_DIMENSIONS["sentiment"]["key"]
+    got = scoring.system_scores(semantic=out)[key]
+    assert got["score"] == 100 and got["why"] == {"code": "tone_measured"}   # speaker_0, agent
+
+
 async def test_text_spans_have_the_exact_section_3_shape_and_merge_same_tone_runs(fake):
     spans = (await run(fake))["spans"]["text"]
     for span in spans:
