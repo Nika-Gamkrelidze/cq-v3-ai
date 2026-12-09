@@ -324,8 +324,8 @@ export const ka: Dict = {
   'wb.tone.polite': 'თავაზიანი',
   'wb.tone.neutral': 'ნეიტრალური',
   'wb.tone.curt': 'მშრალი',
-  'wb.tone.impolite': 'არათავაზიანი',
-  'wb.tone.rude': 'უხეში',
+  'wb.tone.impolite': 'უხეში',
+  'wb.tone.rude': 'ძალიან უხეში',
   'wb.tone.aggressive': 'აგრესიული',
 
   'wb.voice.aggressive': 'აგრესიული',
