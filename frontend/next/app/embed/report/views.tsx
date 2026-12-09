@@ -8,6 +8,7 @@ import {
   absolute, get, type CallDetail, type CallRow, type Calls, type GroupRow, type Groups,
   type Params, type Summary,
 } from './api';
+import { when } from '@/lib/reportTime';
 import { scoreNotRun, scoreWhy } from '@/lib/scoreWhy';
 import s from './report.module.css';
 
@@ -25,8 +26,15 @@ export function duration(sec: number | null | undefined): string {
   return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 }
 
-/** "2026-12-07T10:15:00+04:00" → "2026-12-07 10:15" (already Tbilisi time on the server). */
-export const when = (iso: string) => (iso || '').slice(0, 16).replace('T', ' ');
+/** Every time in the report, in Tbilisi time (lib/reportTime.ts; manage.tsx imports it from here). */
+export { when };
+
+/* A fact-check verdict in the reader's language; the workbench's words for the same four. */
+const VERDICT_KEY: Record<string, string> = {
+  SUPPORTED: 'fc.supported', PARTIALLY_SUPPORTED: 'wb.fc.partial',
+  CONTRADICTED: 'fc.contradicted', NOT_IN_KB: 'fc.notinkb',
+};
+const verdictText = (v: string, t: T) => (VERDICT_KEY[v] ? t(VERDICT_KEY[v]) : v);
 
 function scoreClass(score: number | null | undefined, weak: number): string {
   if (score === null || score === undefined) return `${s.score} ${s.muted}`;
@@ -437,7 +445,7 @@ export function CallView({ id, t, weak, onBack }: { id: string; t: T; weak: numb
               <h3 style={{ marginTop: 0 }}>{t('rep.d.fact')} · {t('rep.d.fact.accuracy', { n: fmt(c.factcheck.accuracy_score) })}</h3>
               {c.factcheck.claims.map((cl, i) => (
                 <div className={s.dim} key={i}>
-                  <div className={s.dimTop}><span>{cl.claim}</span><span className={s.muted}>{cl.verdict}</span></div>
+                  <div className={s.dimTop}><span>{cl.claim}</span><span className={s.muted}>{verdictText(cl.verdict, t)}</span></div>
                   {cl.rationale ? <div className={s.dimWhy}>{cl.rationale}</div> : null}
                 </div>
               ))}
