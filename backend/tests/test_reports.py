@@ -4,6 +4,8 @@ report's own session (services/report_auth.py), the numbers (services/reports.py
 for four calls, three of them analysed through bulk, a link, a session, and every report view.
 """
 import json
+import shutil
+import subprocess
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -301,6 +303,35 @@ def test_metadata_bulk_files_and_the_whole_report(api, seed, media_tmp, clean):
     hb, _, _ = _session(api, seed, tenant="b")
     assert api.get(f"/reports/calls/{jobs['r-c1']}", headers=hb).status_code == 404
     assert api.get("/reports/summary", headers=hb).json()["analysed"] == 0
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_a_raw_gsm_recording_plays_in_the_report_as_mp3(api, seed, media_tmp, clean):
+    """2026-12-09: GPI's PBX records raw GSM 6.10; no browser decodes it, so the player stayed at
+    0:00 and greyed. The report's audio link now serves an MP3 copy made on the first request."""
+    gsm = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=duration=3",
+                          "-ar", "8000", "-ac", "1", "-c:a", "gsm", "-f", "gsm", "-"],
+                         capture_output=True, check=True).stdout
+    h = _key(seed)
+    run = api.post("/bulk", headers=h, json={"mode": "economy", "checks": ["score"], "name": "g"}).json()
+    f = api.post(f"/bulk/{run['id']}/files", headers=h, data={"external_ref": "g-1"},
+                 files={"file": ("q-505111-20261208-150500.gsm", gsm, "audio/x-gsm")})
+    assert f.status_code == 201, f.text
+    hdr, _, _ = _session(api, seed)
+    one = api.get(f"/reports/calls/{f.json()['job_id']}", headers=hdr).json()
+
+    audio = api.get(one["audio_url"])
+    assert audio.status_code == 200, audio.text
+    assert audio.headers["content-type"] == "audio/mpeg"
+    assert "q-505111-20261208-150500.mp3" in audio.headers["content-disposition"]
+    assert audio.content[:3] == b"ID3" or audio.content[0] == 0xFF
+    part = api.get(one["audio_url"], headers={"Range": "bytes=0-99"})   # the player seeks
+    assert part.status_code == 206 and part.content == audio.content[:100]
+
+    stored = [p for p in media_tmp.rglob("*") if p.is_file()]
+    assert sorted(p.name.split(".", 1)[1] for p in stored) == ["gsm", "gsm.play.mp3"]
+    original = next(p for p in stored if p.suffix == ".gsm")
+    assert original.read_bytes() == gsm                                 # the original is kept as sent
 
 
 def test_the_audio_keeping_setting(api, seed, media_tmp, clean):

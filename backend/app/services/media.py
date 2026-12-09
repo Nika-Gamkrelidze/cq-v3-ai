@@ -40,6 +40,12 @@ _EXT_BY_TYPE = {
 
 _SAFE_REL = re.compile(r"^[0-9]{4}/[0-9]{2}/[0-9a-f-]{36}[A-Za-z0-9.]*$")
 
+# The browser-playable copy of a recording whose own format no browser decodes (services/
+# playable.py), kept beside it as `<file><PLAY_SUFFIX>`, and that copy while ffmpeg writes it.
+# `delete` removes both with the original, so a copy never outlives its recording.
+PLAY_SUFFIX = ".play.mp3"
+PLAY_PART_SUFFIX = ".play.mp3.part"
+
 
 def _ext_for(content_type: str | None, filename: str | None) -> str:
     if content_type:
@@ -97,7 +103,8 @@ def save(data: bytes, *, content_type: str | None = None, filename: str | None =
 
 
 def delete(rel_path: str | None) -> bool:
-    """Delete one stored object. Ignores anything that does not look like a path we wrote."""
+    """Delete one stored object, and its browser-playable copy if one was made. Ignores anything
+    that does not look like a path we wrote."""
     if not rel_path or not _SAFE_REL.match(rel_path):
         return False
     try:
@@ -108,6 +115,8 @@ def delete(rel_path: str | None) -> bool:
             log.warning("media.delete refused a path outside the root: %s", rel_path)
             return False
         target.unlink(missing_ok=True)
+        for suffix in (PLAY_SUFFIX, PLAY_PART_SUFFIX):
+            target.with_name(target.name + suffix).unlink(missing_ok=True)
         return True
     except Exception:  # noqa: BLE001
         log.exception("media.delete failed for %s", rel_path)

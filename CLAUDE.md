@@ -573,6 +573,15 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   `bulk_settings.audio_days` 7-90, and `db/media.sql` gives every older file `created_at + 90
   days` on each api start. Only the file goes (services/retention.py); transcripts and results
   stay. Do not bring back a "forever" option.
+- **The players get audio a browser can play** (2026-12-09; `services/playable.py`). GPI's PBX
+  records raw GSM 6.10 (`.gsm`, `audio/x-gsm`); speech-to-text reads it, no browser does, so the
+  report's player sat at 0:00, greyed. `/reports/calls/{id}/audio` and `/recordings/{id}/audio`
+  serve the stored file when browsers play its format (mp3/m4a/aac/ogg/opus/webm/flac, a WAV
+  only with PCM/float inside — `wav49` / mu-law / A-law are converted), otherwise a 16 kHz mono
+  32 kbit/s MP3 copy made by ffmpeg on the first request (~0.8 s for a 4-minute call on the
+  server) and kept as `<file>.play.mp3` beside it. `media.delete` removes the copy with the
+  original, so it obeys the 90-day rule; a failed conversion serves the original as before. The
+  stored original is never changed — it is what transcription and voice tone read.
 - **Server is Rocky Linux 8, SELinux enforcing.** Bind mounts need `:z` (set). systemd services
   can't read an `EnvironmentFile` under `/home` (home_t) — the webhook secret lives in `/etc`.
   `python3` is 3.9; use `python3.11`.

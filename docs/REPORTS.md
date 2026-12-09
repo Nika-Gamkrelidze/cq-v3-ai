@@ -154,6 +154,8 @@ Every call sent with §1.1 appears in the widget. One that was not analysed show
 * **Calls**: the analysed calls, or every call with its state (§3), with filters (dates, operator,
   queue, direction, a field, weak only); opening an analysed one shows its metadata, transcript,
   scorecard, tone and audio (audio is kept at most 90 days; the call stays in the report after).
+  Send the audio as the PBX recorded it: a format browsers cannot play (raw GSM `.gsm`, a GSM or
+  mu-law WAV, AMR) is played from an MP3 copy CQ makes on the first play.
 * **CSV** download of every table.
 
 Dates are the calls' own start times in Tbilisi time.

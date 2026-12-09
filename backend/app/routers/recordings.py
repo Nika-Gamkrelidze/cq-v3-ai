@@ -45,7 +45,7 @@ from pydantic import BaseModel
 
 from ..db import pool
 from ..services import (ai_resolve, analysis, attribution, factcheck, limits, llm, media,
-                        scoring, scoring_store, segments, semantic, sentiment_config,
+                        playable, scoring, scoring_store, segments, semantic, sentiment_config,
                         settings_store, summarise, voice)
 from ..services import transcription as transcription_svc
 from ..services.auth import Principal, client_ip, resolve_principal
@@ -777,6 +777,13 @@ async def recording_audio(job_id: str, principal: Principal = Depends(resolve_pr
     path = _stored_file(row["audio_path"])
     if path is None:
         raise HTTPException(status_code=404, detail="Audio no longer stored")
+    # A format no browser decodes (a PBX's raw GSM) is played from an MP3 copy (services/playable).
+    play, converted = await playable.for_player(path, row["content_type"])
+    if converted:
+        return FileResponse(play, media_type="audio/mpeg",
+                            filename=playable.player_name(row["filename"], f"recording-{job_id[:8]}"),
+                            content_disposition_type="inline",
+                            headers={"Cache-Control": "private, no-store"})
     return FileResponse(path, media_type=_media_type(row["content_type"], path),
                         filename=row["filename"] or f"recording-{job_id[:8]}{path.suffix}",
                         content_disposition_type="inline",

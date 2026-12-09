@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from ..db import pool
-from ..services import call_meta, intake, report_auth, reports
+from ..services import call_meta, intake, playable, report_auth, reports
 from ..services.auth import Principal, resolve_principal
 from .recordings import _media_type, _stored_file
 
@@ -233,6 +233,13 @@ async def report_call_audio(job_id: str, t: str | None = Query(default=None, max
     path = _stored_file(row["audio_path"]) if row else None
     if path is None:
         raise HTTPException(status_code=404, detail="Audio not available")
+    # A PBX codec no browser decodes (GPI's raw GSM) is played from an MP3 copy (services/playable).
+    play, converted = await playable.for_player(path, row["content_type"])
+    if converted:
+        return FileResponse(play, media_type="audio/mpeg",
+                            filename=playable.player_name(row["filename"], f"call-{job_id[:8]}"),
+                            content_disposition_type="inline",
+                            headers={"Cache-Control": "private, no-store"})
     return FileResponse(path, media_type=_media_type(row["content_type"], path),
                         filename=row["filename"] or f"call-{job_id[:8]}{path.suffix}",
                         content_disposition_type="inline",
