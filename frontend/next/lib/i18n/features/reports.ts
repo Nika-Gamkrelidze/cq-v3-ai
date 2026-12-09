@@ -237,7 +237,7 @@ export const ka: Dict = {
   'rep.tone.polite': 'თავაზიანი',
   'rep.tone.neutral': 'ნეიტრალური',
   'rep.tone.curt': 'მშრალი',
-  'rep.tone.impolite': 'უზრდელი',
+  'rep.tone.impolite': 'არათავაზიანი',
   'rep.tone.rude': 'უხეში',
   'rep.tone.aggressive': 'აგრესიული',
   'rep.col.operator': 'ოპერატორი',
