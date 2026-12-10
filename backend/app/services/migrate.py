@@ -172,6 +172,9 @@ async def run_startup_migrations() -> list[str]:
         # reports.sql: call metadata, one-time report links, bulk audio retention. After
         # analyzer.sql (audio_jobs) and bulk.sql.
         await _apply(conn, "reports.sql")
+        # visitors.sql: the caller's address on usage rows, sign-in history, per-address
+        # rules for anonymous visitors. Adds a column to llm_usage, so BEFORE pricing.sql.
+        await _apply(conn, "visitors.sql")
         # pricing.sql: the price list, the billing markup, and each call's cost stored on
         # llm_usage by trigger. LAST, always: its costing function takes the llm_usage row
         # type, so every column it reads must already exist.

@@ -14,7 +14,7 @@ from . import db
 from .routers import (admin, ai_admin, ai_tenant, analyze, auth, bulk, calls, chat, chat_config,
                      convert, crm, curation, kb, kb_admin, kb_ask, noc_history as noc_history_router,
                      partner, recordings, reports, scoring, sentiment, tenants,
-                     transcription as transcription_router, tts, usage_admin)
+                     transcription as transcription_router, tts, usage_admin, visitors_admin)
 from .config import settings
 from .services import ai_registry, ai_resolve, analysis, settings_store
 from .services import auth as auth_service
@@ -350,6 +350,8 @@ app.include_router(ai_admin.router)
 app.include_router(ai_tenant.router)
 # Detailed AI usage (superadmin): /admin/usage/{overview,calls,recordings,conversations}.
 app.include_router(usage_admin.router)
+# Anonymous visitors and per-address rules (superadmin): /admin/anonymous/{visitors,ip-rules}.
+app.include_router(visitors_admin.router)
 app.include_router(noc_history_router.router)         # /admin/noc/history*, /admin/noc/snapshot
 
 # ---- B2B partner API (versioned) -------------------------------------------

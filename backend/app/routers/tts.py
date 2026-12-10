@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from ..db import pool
-from ..services import limits, media, settings_store, voice
+from ..services import limits, media, settings_store, speech_limits, voice
 from ..services.auth import Principal, client_ip, resolve_principal
 from ..services.voice import MAX_TEXT_CHARS, SPEED_MAX, SPEED_MIN
 
@@ -173,13 +173,15 @@ async def _record_tts(*, principal: Principal, ip: str, text: str, language_code
                 INSERT INTO tts_requests
                     (client_id, principal_type, anon_key, client_ip, text, text_chars,
                      language_code, voice_id, tts_model, audio_path, audio_bytes, purge_after,
-                     user_id, voice_settings)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)
+                     user_id, voice_settings, audio_seconds)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15)
                 """,
                 principal.client_id, principal.kind, principal.anon_key, ip, text, len(text),
                 language_code, voice_id, model_id, stored.get("path"), stored.get("bytes"),
                 purge_after, principal.user_id if principal.kind == "user" else None,
-                json.dumps(voice_settings) if voice_settings else None)
+                json.dumps(voice_settings) if voice_settings else None,
+                # How long the clip plays: what "minutes of speech a day" adds up.
+                speech_limits.mp3_seconds(audio))
     except Exception:  # noqa: BLE001 — never fail a synthesis because we could not log it
         log.exception("tts retention record failed")
 
@@ -236,6 +238,12 @@ async def synthesize(request: Request, req: TTSRequest,
         raise HTTPException(status_code=400,
                             detail=f"text exceeds {plan.caps['max_chars']} characters for model "
                                    f"{plan.model_id}")
+
+    # An anonymous visitor's speech limits (characters, clip length, the day's amount). Asked
+    # BEFORE the day's clip is reserved, so a text that is too long costs the visitor nothing.
+    refusal = await speech_limits.check(principal, len(text))
+    if refusal:
+        return JSONResponse(status_code=refusal["status"], content=refusal["body"])
 
     await limits.reserve(principal, "tts")
 

@@ -13,6 +13,10 @@ Two mechanisms live here, deliberately kept separate:
     tenant/integration dimensions (end-user/hour, tenant/minute, tenant/day) that the chat
     endpoints enforce.
 
+An anonymous call additionally passes `_anon_guard`: the operator's rule for the caller's
+address (blocked, or its own limit values — `anon_ip_rules`) and the SPEND caps, which read
+tokens and dollars from `llm_usage` rather than counting requests (see the guard's comment).
+
 `reserve()` is also the scope gate for the paid features, not only a counter: an integration
 credential (chat scopes only) is rejected outright, because "no branch matched" must never mean
 "allowed, unmetered".
@@ -46,7 +50,7 @@ import logging
 from fastapi import HTTPException
 
 from ..db import pool
-from . import settings_store
+from . import settings_store, speech_limits, visitors
 from .auth import Principal
 
 log = logging.getLogger("cq")
@@ -124,6 +128,82 @@ def _anon_unidentifiable() -> HTTPException:
     return HTTPException(
         status_code=503,
         detail="Anonymous access is temporarily unavailable on this server. Please sign in.")
+
+
+# ---- one address: the operator's rule, and what it has cost today -------------
+# (2026-12-10.) The count limits bound how many things a visitor may START. They say nothing
+# about what those things cost: one long recording through every analyser is one "analysis".
+# So an anonymous call also passes three checks that read money and tokens, all of them 0 =
+# off until the operator sets a number in the console:
+#   * the address's own tokens and dollars today (`max_tokens_per_day`, `max_usd_per_day`),
+#   * every visitor's dollars today (`max_usd_total_per_day`),
+# and before them the operator's rule for the address: blocked, or its own limit values.
+#
+# They read `llm_usage`, which is written AFTER a call returns, so a cap is crossed by at most
+# the one request that was in flight: it stops the NEXT request. That is the honest precision
+# of a meter whose unit is only known when the provider answers.
+def _anon_blocked() -> HTTPException:
+    return HTTPException(status_code=403,
+                         detail="Access without an account is blocked for your network address.")
+
+
+def _anon_spent() -> HTTPException:
+    return HTTPException(status_code=429,
+                         detail="Daily anonymous limit reached. Sign in to continue.")
+
+
+def _anon_pool_spent() -> HTTPException:
+    return HTTPException(status_code=429,
+                         detail="Free use without an account is used up for today. "
+                                "Sign in to continue.")
+
+
+def _cap(raw) -> float:
+    """A spend cap as a number; 0 (also: absent, not a number, negative) = no cap."""
+    if raw in (None, "") or isinstance(raw, bool):
+        return 0.0
+    try:
+        return max(float(raw), 0.0)
+    except (TypeError, ValueError):
+        log.warning("anonymous spend cap is not a number: %r; ignoring it", raw)
+        return 0.0
+
+
+def _with_rule(cfg: dict, rule: dict | None) -> dict:
+    """The anonymous settings as they apply to ONE address: the operator's values for it
+    replace the tier's, key by key (an explicit 0 = no cap for this address). The all-visitors
+    total is not a per-address value and is never taken from a rule."""
+    if not rule or not rule.get("limits"):
+        return cfg
+    own = {k: v for k, v in rule["limits"].items() if k in visitors.RULE_LIMIT_KEYS}
+    return {**cfg, **own}
+
+
+async def address_settings(anon_key: str) -> dict:
+    """The anonymous settings as they apply to this address (its own rule's values win).
+    For the limits that are not counted here: `speech_limits` reads its four from this."""
+    return _with_rule(await settings_store.get_anonymous_config(), await visitors.rule_for(anon_key))
+
+
+async def _anon_guard(anon_key: str, cfg: dict) -> dict:
+    """Refuse a blocked address and an address (or the whole tier) that has spent today's
+    allowance; otherwise return the settings as they apply to this address. Called with a real
+    key only: the caller has already refused a visitor we cannot tell apart."""
+    rule = await visitors.rule_for(anon_key)
+    if rule and rule["blocked"]:
+        raise _anon_blocked()
+    eff = _with_rule(cfg, rule)
+    tokens_cap, usd_cap = _cap(eff.get("max_tokens_per_day")), _cap(eff.get("max_usd_per_day"))
+    if tokens_cap or usd_cap:
+        tokens, usd = await visitors.spend_today(anon_key)
+        if (tokens_cap and tokens >= tokens_cap) or (usd_cap and usd >= usd_cap):
+            log.info("anonymous spend cap reached ip=%s tokens=%s usd=%.4f", anon_key, tokens, usd)
+            raise _anon_spent()
+    total_cap = _cap(cfg.get("max_usd_total_per_day"))
+    if total_cap and await visitors.spend_today_all() >= total_cap:
+        log.info("anonymous total spend cap reached (%.2f)", total_cap)
+        raise _anon_pool_spent()
+    return eff
 
 
 def _counter_exhausted(kind: str, limit: int, bucket: str) -> HTTPException:
@@ -215,7 +295,12 @@ async def require_feature(principal: Principal, feature: str) -> None:
         await _user_account(principal.user_id)
         _registered_gate(await settings_store.get_registered_config(), feature)
     elif principal.kind == "anonymous":
-        _anon_gate(await settings_store.get_anonymous_config(), feature)
+        cfg = await settings_store.get_anonymous_config()
+        _anon_gate(cfg, feature)
+        # These switches gate analysers that spend tokens, so the address's rule and the
+        # spend caps apply here exactly as they do at the metered door.
+        if principal.anon_key:
+            await _anon_guard(principal.anon_key, cfg)
 
 
 async def reserve(principal: Principal, kind: str, size_bytes: int = 0) -> None:
@@ -260,6 +345,8 @@ async def reserve(principal: Principal, kind: str, size_bytes: int = 0) -> None:
     # from every other one has no allowance of their own to spend.
     if not principal.anon_key:
         raise _anon_unidentifiable()
+    # From here on `cfg` is the settings AS THEY APPLY TO THIS ADDRESS (its own values win).
+    cfg = await _anon_guard(principal.anon_key, cfg)
     if kind == "analyses":
         mb = int(cfg.get("max_audio_mb") or 0)
         if mb and size_bytes > mb * 1024 * 1024:
@@ -403,6 +490,7 @@ async def check(principal: Principal, kind: str) -> None:
     _anon_gate(cfg, feature)
     if not principal.anon_key:
         raise _anon_unidentifiable()
+    cfg = await _anon_guard(principal.anon_key, cfg)
     limit = _anon_limit(cfg, max_key, default_max)
     if not limit:
         return
@@ -484,6 +572,12 @@ async def snapshot(principal: Principal) -> dict:
         # the same call `_user_snapshot` makes for a deactivated account. It also must not read
         # the pooled row: reporting a stranger's consumption as this visitor's is the bug.
         return _unidentified_snapshot(cfg)
+    # The banner shows THIS address's numbers. A blocked address gets the tier-closed shape
+    # (`enabled: False` is what the page already renders a sign-in prompt from) plus an
+    # additive `blocked`; like a deactivated account, it learns that from a banner.
+    rule = await visitors.rule_for(principal.anon_key)
+    blocked = bool(rule and rule["blocked"])
+    cfg = _with_rule(cfg, rule)
     today = dt.date.today()
     async with pool().acquire() as conn:
         row = await conn.fetchrow(
@@ -499,9 +593,9 @@ async def snapshot(principal: Principal) -> dict:
     # Additive only: `analyses` and `tts` keep the exact names, types and nesting the
     # frontend already reads. `conversions` joins them in the same shape rather than in a
     # parallel structure, so one renderer keeps covering all three.
-    return {
+    snap = {
         "anonymous": True,
-        "enabled": cfg.get("enabled", True),
+        "enabled": cfg.get("enabled", True) and not blocked,
         "features": cfg.get("features") or {},
         "max_analyses_per_day": ma,
         "max_tts_per_day": mt,
@@ -514,3 +608,12 @@ async def snapshot(principal: Principal) -> dict:
             "conversions": max(mc - uc, 0) if mc else None,
         },
     }
+    if blocked:
+        snap["blocked"] = True
+    else:
+        # Present only when the operator set a speech limit; the page then counts characters
+        # under the text box. Additive, like `conversions` above.
+        speech = await speech_limits.snapshot(principal.anon_key, cfg)
+        if speech:
+            snap["speech"] = speech
+    return snap

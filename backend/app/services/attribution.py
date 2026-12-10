@@ -27,6 +27,7 @@ from contextvars import ContextVar
 _actor: ContextVar[str | None] = ContextVar("cq_llm_actor", default=None)
 _job_id: ContextVar[str | None] = ContextVar("cq_llm_job_id", default=None)
 _summary_id: ContextVar[str | None] = ContextVar("cq_llm_summary_id", default=None)
+_client_ip: ContextVar[str | None] = ContextVar("cq_llm_client_ip", default=None)
 
 
 def set_actor(actor: str | None) -> None:
@@ -57,3 +58,17 @@ def set_summary(summary_id) -> None:
 def current_summary() -> str | None:
     """The summary being produced in this request, or None."""
     return _summary_id.get()
+
+
+def set_ip(ip: str | None) -> None:
+    """Called once per request from `resolve_principal`, for every principal kind: the address
+    the request arrived from (`auth.client_ip`), so a usage row can say which visitor spent
+    it. "unknown" (no socket peer) is stored as nothing. A worker-driven call has no request
+    and therefore no address."""
+    ip = (ip or "").strip()
+    _client_ip.set(ip if ip and ip != "unknown" else None)
+
+
+def current_ip() -> str | None:
+    """The address of the request in flight, or None."""
+    return _client_ip.get()

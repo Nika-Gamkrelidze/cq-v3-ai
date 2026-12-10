@@ -150,7 +150,9 @@ export default function ConsolePage() {
         <Panel id="health" tab={tab}>{tab === 'health' ? <HealthTab /> : null}</Panel>
         <Panel id="users" tab={tab}><UsersTab /></Panel>
         <Panel id="embeddings" tab={tab}><EmbeddingsTab /></Panel>
-        <Panel id="anon" tab={tab}><AnonymousTab /></Panel>
+        {/* Mounted with the console like its neighbours (the limits form loads at boot), but
+            told when it is open: its visitors report runs only then. See VisitorsPanel. */}
+        <Panel id="anon" tab={tab}><AnonymousTab active={tab === 'anon'} /></Panel>
         <Panel id="storage" tab={tab}><StorageTab /></Panel>
         <Panel id="defrubric" tab={tab}><DefaultRubricTab /></Panel>
         {/* Mounted on activation, like the bot tabs: its routes ship with the CRM feature, and a

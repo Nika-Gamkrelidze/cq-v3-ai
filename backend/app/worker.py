@@ -52,7 +52,8 @@ import time
 from . import db
 from .config import settings
 from .services import (audio_convert, bulk, chat_store, embeddings, health_metrics, kb_ask,
-                       kb_reembed, llm_batch, noc_history, retention, settings_store)
+                       kb_reembed, llm_batch, noc_history, retention, settings_store,
+                       visitors)
 from .services.curation import apply as curation_apply
 from .services.curation import runner as curation_runner
 
@@ -161,7 +162,10 @@ REQUIRED_TABLES = ("copilot_suggestions", "curation_runs", "curation_proposals",
                    # health.sql — read by health_purge.
                    "system_metrics", "tenant_load", "noc_snapshots",
                    # llm_batch.sql and bulk.sql — batch_flush / batch_poll / bulk_tick.
-                   "llm_batches", "llm_batch_requests", "bulk_runs", "bulk_items")
+                   "llm_batches", "llm_batch_requests", "bulk_runs", "bulk_items",
+                   # visitors.sql's LAST statement, so seeing it means the whole file ran:
+                   # the columns and tables retention_purge's address erase touches.
+                   "anon_ip_rules")
 # Bounded wait for those tables. Backs off 1 -> 2 -> 4 -> 8 s, capped, and gives up after this
 # long: if the api is genuinely broken the worker should start anyway and let each duty fail
 # loudly on its own interval, rather than sit silent forever pretending to be healthy.
@@ -177,7 +181,9 @@ _stop = asyncio.Event()
 # usage row to an UndefinedColumnError that `_write_usage` swallows.
 REQUIRED_COLUMNS = (("llm_usage", "characters"),
                     # llm_batch.sql: a batch answer's usage row says it was a batch call.
-                    ("llm_usage", "batch"))
+                    ("llm_usage", "batch"),
+                    # visitors.sql: every usage INSERT names it (NULL from this process).
+                    ("llm_usage", "client_ip"))
 
 
 async def _await_schema() -> bool:
@@ -382,11 +388,16 @@ async def _kb_reembed_pass() -> None:
 
 async def _retention_purge() -> None:
     """Delete anonymous submissions past their retention deadline (files, then rows), and Ask the
-    KB questions older than 30 days (kb_ask.RETENTION_DAYS — the owner's decision, 2026-12-01)."""
+    KB questions older than 30 days (kb_ask.RETENTION_DAYS — the owner's decision, 2026-12-01),
+    and erase network addresses older than 90 days."""
     await retention.purge_expired()
     deleted = await kb_ask.purge(kb_ask.RETENTION_DAYS)
     if deleted:
         log.info("kb_ask purge: %s question(s) older than %s day(s)", deleted, kb_ask.RETENTION_DAYS)
+    # Addresses (usage rows, recordings, TTS, accounts, sign-in history, per-address counters)
+    # older than 90 days: visitors.IP_KEEP_DAYS, the owner's decision of 2026-12-10. It logs
+    # its own counts when it erased anything.
+    await visitors.purge_ips()
 
 
 async def _convert_sweep() -> None:

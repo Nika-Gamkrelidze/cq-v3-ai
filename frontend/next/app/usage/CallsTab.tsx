@@ -17,7 +17,7 @@ const LIMIT = 50;
 const ASC_FIRST: ReadonlySet<string> = new Set(['feature', 'provider', 'model', 'tenant']);
 
 const COLS: CallCol[] = [
-  'time', 'tenant', 'analyser', 'kind', 'model', 'in', 'out', 'cached', 'total', 'consumed', 'cost', 'billed', 'latency',
+  'time', 'tenant', 'who', 'analyser', 'kind', 'model', 'in', 'out', 'cached', 'total', 'consumed', 'cost', 'billed', 'latency',
   'status', 'source',
 ];
 
@@ -72,6 +72,8 @@ export default function CallsTab({ filters, onFilter, t }: TabProps): JSX.Elemen
               onSort={onSort}
               onTenant={id => onFilter({ client_id: id })}
               activeTenant={filters.client_id}
+              onIp={ip => onFilter({ ip })}
+              activeIp={filters.ip}
               // Focus returns to the Source link the panel was opened from (`data-return`).
               onRecording={(id, callId) => open({ kind: 'recording', id }, callId)}
               onConversation={(id, callId) => open({ kind: 'conversation', id }, callId)}

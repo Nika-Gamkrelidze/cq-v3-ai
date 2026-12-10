@@ -27,7 +27,7 @@ from pydantic import BaseModel
 
 from ..config import settings
 from ..db import pool
-from ..services import auth, limits, settings_store
+from ..services import auth, limits, settings_store, visitors
 from ..services.auth import Principal, client_ip, resolve_principal
 
 router = APIRouter(tags=["auth"])
@@ -154,7 +154,7 @@ async def _fetch_user(user_id: str):
     return row
 
 
-async def _login_user(conn, identifier: str, password: str) -> dict:
+async def _login_user(conn, identifier: str, password: str, request: Request) -> dict:
     """The app_users branch of /auth/login, reached when no tenant CREDENTIAL matched.
 
     Unknown email, disabled account and wrong password all produce the SAME 401 as the tenant
@@ -167,8 +167,20 @@ async def _login_user(conn, identifier: str, password: str) -> dict:
     ok = await _verify(password, row["password_hash"] if row else _DUMMY_HASH)
     if not row or not row["is_active"] or not ok:
         raise HTTPException(status_code=401, detail="Invalid username or password")
-    await conn.execute("UPDATE app_users SET last_login_at = now() WHERE id = $1", row["id"])
+    ip = _seen_ip(request)
+    await conn.execute(
+        "UPDATE app_users SET last_login_at = now(), last_login_ip = $2 WHERE id = $1",
+        row["id"], ip)
+    await visitors.record_login(conn, row["id"], ip=ip,
+                                user_agent=request.headers.get("user-agent"))
     return _session(row)
+
+
+def _seen_ip(request: Request) -> str | None:
+    """The address to keep on an account's record (`auth.client_ip`), or None when the request
+    carried none. Kept for 90 days (visitors.purge_ips)."""
+    ip = (client_ip(request) or "").strip()
+    return ip if ip and ip != "unknown" else None
 
 
 # ---- routes ----------------------------------------------------------------
@@ -185,6 +197,11 @@ async def register(request: Request, body: RegisterBody):
         raise HTTPException(status_code=403, detail="Registration is closed")
     email = _clean_email(body.email)
     password = _check_password(body.password)
+    # An address the operator blocked for anonymous use cannot mint itself an account either:
+    # otherwise the block is one sign-up form away from meaning nothing.
+    if await visitors.is_blocked(client_ip(request)):
+        raise HTTPException(status_code=403,
+                            detail="Registration is not available from your network address.")
     # Metered BEFORE the hash, and BEFORE the insert: this is the counter that bounds both the
     # quota an anonymous visitor can mint for themselves and the CPU one request can ask for.
     # A duplicate email spends a unit on purpose — an enumeration sweep is exactly the traffic
@@ -196,18 +213,22 @@ async def register(request: Request, body: RegisterBody):
         try:
             row = await conn.fetchrow(
                 """
-                INSERT INTO app_users (email, password_hash, display_name, last_login_at)
-                VALUES ($1, $2, $3, now())
+                INSERT INTO app_users (email, password_hash, display_name, last_login_at,
+                                       signup_ip, last_login_ip)
+                VALUES ($1, $2, $3, now(), $4, $4)
                 RETURNING id, email, display_name
-                """, email, password_hash, _clean_display_name(body.display_name))
+                """, email, password_hash, _clean_display_name(body.display_name),
+                _seen_ip(request))
         except asyncpg.UniqueViolationError:
             raise HTTPException(status_code=409,
                                 detail="An account with this email already exists") from None
+        await visitors.record_login(conn, row["id"], ip=_seen_ip(request),
+                                    user_agent=request.headers.get("user-agent"), kind="signup")
     return _session(row)
 
 
 @router.post("/auth/login")
-async def login(body: LoginBody):
+async def login(request: Request, body: LoginBody):
     """One login entry point. Superadmin credentials return scope 'admin'; valid tenant
     users return scope 'tenant'; registered accounts (looked up by email) return scope 'user'.
     Everything else fails with the same generic error so the response never reveals whether an
@@ -244,7 +265,7 @@ async def login(body: LoginBody):
                 "client": {"id": str(row["client_id"]), "name": row["client_name"],
                            "slug": row["client_slug"]},
             }
-        return await _login_user(conn, body.username, body.password)
+        return await _login_user(conn, body.username, body.password, request)
 
 
 @router.get("/auth/me")

@@ -17,7 +17,7 @@ from ..config import settings
 from ..db import pool
 from ..services import (ai_config, ai_registry, chat_credentials, chat_engine,
                         chat_engine_store, chat_store, claude, health_metrics, limits, noc,
-                        sentiment, settings_store, usage, voice)
+                        sentiment, settings_store, usage, visitors, voice)
 from ..services import chat as chat_svc
 from ..services import transcription as transcription_svc
 from .kb import count_public_documents
@@ -322,6 +322,19 @@ class AnonPatch(BaseModel):
     max_analyses_per_day: int | None = None
     max_audio_mb: int | None = None
     max_tts_per_day: int | None = None
+    # 2026-12-10: the converter's daily cap (was a built-in 60 with no field), and what a
+    # visitor may COST: tokens and dollars per address per day, and dollars for all visitors
+    # together. 0 = no cap (settings_store.ANON_DEFAULTS; enforced in limits._anon_guard).
+    max_conversions_per_day: int | None = Field(default=None, ge=0)
+    max_tokens_per_day: int | None = Field(default=None, ge=0)
+    max_usd_per_day: float | None = Field(default=None, ge=0)
+    max_usd_total_per_day: float | None = Field(default=None, ge=0)
+    # What a visitor may turn into speech: characters and seconds per clip, characters and
+    # minutes of audio per address per day (services/speech_limits.py). 0 = no limit.
+    max_tts_chars: int | None = Field(default=None, ge=0)
+    max_tts_seconds: int | None = Field(default=None, ge=0)
+    max_tts_chars_per_day: int | None = Field(default=None, ge=0)
+    max_tts_minutes_per_day: int | None = Field(default=None, ge=0)
     features: dict | None = None
     # Days to keep an unregistered visitor's IP, audio and text. 0 means keep indefinitely,
     # which is a deliberate operator choice — set_anonymous_config drops None, not 0, so
@@ -487,7 +500,8 @@ async def put_registered_limits(patch: RegisteredPatch):
 # ---------------------------------------------------------------------------
 USER_LIMIT_KEYS = ("max_analyses_per_day", "max_tts_per_day", "max_conversions_per_day",
                    "max_audio_mb")
-_USER_COLS = "id, email, display_name, is_active, created_at, last_login_at, limits"
+_USER_COLS = ("id, email, display_name, is_active, created_at, last_login_at, limits, "
+              "signup_ip, last_login_ip")
 RESET_PASSWORD_BYTES = 9        # token_urlsafe(9) is 12 characters
 
 
@@ -515,32 +529,57 @@ def _user_overrides(limits_in: dict) -> dict:
     return out
 
 
-def _user_out(row, used: dict | None = None) -> dict:
+_NO_SPEND = {"calls": 0, "tokens": 0, "cost_usd": 0.0, "unpriced_calls": 0, "last_call_at": None}
+
+
+def _user_out(row, used: dict | None = None, spend: dict | None = None) -> dict:
+    """`spend` is the account's AI calls over the list's period (visitors.user_spend): tokens,
+    and dollars at the price list's cost. The addresses are kept 90 days (visitors.purge_ips)."""
     raw = row["limits"]
     lim = json.loads(raw) if isinstance(raw, str) else (raw or {})
     return {"id": str(row["id"]), "email": row["email"], "display_name": row["display_name"],
             "is_active": row["is_active"], "created_at": row["created_at"],
             "last_login_at": row["last_login_at"], "limits": lim if isinstance(lim, dict) else {},
+            "signup_ip": row["signup_ip"], "last_login_ip": row["last_login_ip"],
             "used": {"analyses": (used or {}).get("analyses", 0),
                      "tts": (used or {}).get("tts", 0),
-                     "conversions": (used or {}).get("conversions", 0)}}
+                     "conversions": (used or {}).get("conversions", 0)},
+            "spend": {**_NO_SPEND, **(spend or {})}}
 
 
 @router.get("/users", dependencies=[Depends(require_admin)])
-async def list_users(q: str = "", limit: int = 50):
-    """Newest first, with today's usage. `q` matches email or display name, case-insensitively."""
+async def list_users(q: str = "", limit: int = 50, days: int = visitors.DEFAULT_PERIOD):
+    """Newest first, with today's usage and the AI spend of the last `days` (1, 7, 30 or 90).
+    `q` matches email, display name or an address, case-insensitively."""
     limit = max(1, min(int(limit), 500))
     needle = (q or "").strip()
+    days = visitors.period_days(days)
     async with pool().acquire() as conn:
         rows = await conn.fetch(
             f"""
             SELECT {_USER_COLS} FROM app_users
             WHERE $1 = '' OR email ILIKE $2 OR coalesce(display_name, '') ILIKE $2
+               OR coalesce(signup_ip, '') ILIKE $2 OR coalesce(last_login_ip, '') ILIKE $2
             ORDER BY created_at DESC
             LIMIT $3
             """, needle, f"%{needle}%", limit)
     used = await limits.usage_today([f"user:{r['id']}" for r in rows])
-    return {"users": [_user_out(r, used.get(f"user:{r['id']}")) for r in rows]}
+    spend = await visitors.user_spend([r["id"] for r in rows], days)
+    return {"days": days, "keep_days": visitors.IP_KEEP_DAYS,
+            "users": [_user_out(r, used.get(f"user:{r['id']}"), spend.get(str(r["id"])))
+                      for r in rows]}
+
+
+@router.get("/users/{user_id}/logins", dependencies=[Depends(require_admin)])
+async def user_logins(user_id: str, limit: int = 100):
+    """One account's sign-up and sign-ins, newest first: when, from which address, with which
+    browser. Rows older than 90 days are erased (visitors.purge_ips)."""
+    async with pool().acquire() as conn:
+        row = await conn.fetchrow("SELECT id, email FROM app_users WHERE id = $1", user_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"id": str(row["id"]), "email": row["email"], "keep_days": visitors.IP_KEEP_DAYS,
+            "logins": await visitors.logins_of(str(row["id"]), limit)}
 
 
 @router.put("/users/{user_id}", dependencies=[Depends(require_admin)])

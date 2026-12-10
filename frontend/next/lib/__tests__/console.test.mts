@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BOT_SOURCE, DAY_KEYS, RUBRIC_SOURCE, TIMEZONE_FALLBACK, builtinCopyOf, checkKeyterms, checkScope,
-  defaultsPayload, formFromConfig, formFromDefaults, formatIds, keyState, killListAfter,
-  killRowState, languageCodes, parseKeyterms, parseOverrides, payloadFromForm, sourcePill,
-  timezoneOptions,
+  BOT_SOURCE, DAY_KEYS, IP_RULE_KEYS, PERIODS, RUBRIC_SOURCE, TIMEZONE_FALLBACK, builtinCopyOf, checkKeyterms, checkScope, clipCharsLimit, defaultsPayload, formFromConfig, formFromDefaults, formatIds, keyState, killListAfter, killRowState, languageCodes, looksLikeIp, moneyInput, nextVisitorSort, pageSpan, parseIpRule, parseKeyterms, parseOverrides, payloadFromForm, ruleFormOf, ruleStatus, shortAgent, sourcePill, timezoneOptions, unblockVerb, usd, visitorsQuery, wholeInput,
 } from '../../app/console/logic.ts';
 
 /* The operator console's decisions. Every one of these was an inline expression inside a render
@@ -416,3 +413,169 @@ test('sourcePill: demo and builtin both mean "nothing is saved here yet"', () =>
   assert.deepEqual(sourcePill(BOT_SOURCE, 'nonsense', 'builtin'),
     { key: 'pb.defbot.source.builtin', cls: 'notinkb' });
 });
+
+/* ------------------------------------------- anonymous visitors and their spend */
+
+test('usd: cents from a dollar up, four decimals below, and never a zero that reads as free', () => {
+  assert.equal(usd(12.5), '$12.50');
+  assert.equal(usd(1234.5), '$1,234.50');
+  assert.equal(usd(0), '$0.00');
+  // One call often costs a fraction of a cent: two decimals would print every row as $0.00.
+  assert.equal(usd(0.0123), '$0.0123');
+  assert.equal(usd(0.00004), '<$0.0001');
+  // No value is not $0: a call with no price must not look free.
+  assert.equal(usd(null), '\u2014');
+  assert.equal(usd(undefined), '\u2014');
+  assert.equal(usd(Number.NaN), '\u2014');
+});
+
+test('moneyInput: a dollar box is a non-negative number, and anything else is "no cap"', () => {
+  assert.equal(moneyInput('2.5'), 2.5);
+  assert.equal(moneyInput(' 0,75 '), 0.75);   // a comma typed as the decimal point
+  assert.equal(moneyInput(''), 0);
+  assert.equal(moneyInput('abc'), 0);
+  // The server answers a negative cap with a 422 field list; a minus in a limit box means none.
+  assert.equal(moneyInput('-3'), 0);
+});
+
+test('IP_RULE_KEYS: the ten limits the server accepts for one address, dollars the only fraction', () => {
+  // backend/app/services/visitors.py::RULE_LIMIT_KEYS. A key missing here cannot be set from
+  // the dialog; an extra one makes every save a 400.
+  assert.deepEqual(IP_RULE_KEYS.map(k => k[0]).sort(), [
+    'max_analyses_per_day', 'max_audio_mb', 'max_conversions_per_day', 'max_tokens_per_day',
+    'max_tts_chars', 'max_tts_chars_per_day', 'max_tts_minutes_per_day', 'max_tts_per_day',
+    'max_tts_seconds', 'max_usd_per_day',
+  ]);
+  assert.deepEqual(IP_RULE_KEYS.filter(k => k[2] === 'money').map(k => k[0]), ['max_usd_per_day']);
+  assert.deepEqual([...PERIODS], ['1', '7', '30', '90']);
+});
+
+test('parseIpRule: empty is "the normal limit", 0 is "no limit for this address"', () => {
+  const r = parseIpRule({
+    max_analyses_per_day: '', max_tts_per_day: '0', max_tokens_per_day: ' 50000 ',
+    max_usd_per_day: '0,25', max_audio_mb: '   ',
+  });
+  assert.equal(r.ok, true);
+  // The PUT replaces the blob: only what was filled in is sent, and a 0 is sent.
+  assert.deepEqual(r.limits, { max_tts_per_day: 0, max_tokens_per_day: 50000, max_usd_per_day: 0.25 });
+  assert.deepEqual(parseIpRule({}), { ok: true, limits: {} });
+});
+
+test('parseIpRule: a box the limiter would not read fails the whole submit', () => {
+  assert.equal(parseIpRule({ max_tokens_per_day: '-1' }).ok, false);
+  assert.equal(parseIpRule({ max_tokens_per_day: 'lots' }).ok, false);
+  // Whole numbers everywhere but dollars: the server refuses 2.5 analyses.
+  assert.equal(parseIpRule({ max_analyses_per_day: '2.5' }).ok, false);
+  assert.equal(parseIpRule({ max_usd_per_day: '2.5' }).ok, true);
+  assert.equal(parseIpRule({ max_usd_per_day: '1e3' }).ok, false);
+});
+
+test('ruleFormOf: an existing rule fills its boxes, and a stored 0 is shown as 0, not as empty', () => {
+  const form = ruleFormOf({ max_tts_per_day: 0, max_usd_per_day: 1.5 });
+  assert.equal(form.max_tts_per_day, '0');
+  assert.equal(form.max_usd_per_day, '1.5');
+  assert.equal(form.max_analyses_per_day, '');
+  // Round trip: opening a rule and pressing Save changes nothing.
+  assert.deepEqual(parseIpRule(form).limits, { max_tts_per_day: 0, max_usd_per_day: 1.5 });
+  assert.deepEqual(Object.keys(ruleFormOf(null)).length, IP_RULE_KEYS.length);
+});
+
+test('looksLikeIp: one address, not a range, a host name or a typo', () => {
+  assert.equal(looksLikeIp('203.0.113.7'), true);
+  assert.equal(looksLikeIp(' 203.0.113.7 '), true);
+  assert.equal(looksLikeIp('2001:db8::1'), true);
+  assert.equal(looksLikeIp('::ffff:203.0.113.7'), true);
+  assert.equal(looksLikeIp('203.0.113.0/24'), false);
+  assert.equal(looksLikeIp('203.0.113'), false);
+  assert.equal(looksLikeIp('203.0.113.700'), false);
+  assert.equal(looksLikeIp('example.com'), false);
+  assert.equal(looksLikeIp(''), false);
+});
+
+test('ruleStatus: blocked wins over own limits, and no rule is no chip', () => {
+  assert.equal(ruleStatus(null), null);
+  assert.equal(ruleStatus({ blocked: true, limits: { max_tts_per_day: 5 } }), 'blocked');
+  assert.equal(ruleStatus({ blocked: false, limits: { max_tts_per_day: 5 } }), 'own');
+  assert.equal(ruleStatus({ blocked: false, limits: {} }), null);
+});
+
+test('unblockVerb: unblocking an address with no limits of its own removes the rule', () => {
+  // The server refuses a rule that neither blocks nor sets a limit, so a PUT here is a 400.
+  assert.equal(unblockVerb({ limits: {} }), 'delete');
+  // Its own limits survive the unblock.
+  assert.equal(unblockVerb({ limits: { max_usd_per_day: 1 } }), 'put');
+});
+
+test('visitorsQuery: the search is trimmed, and a first page carries no offset', () => {
+  assert.equal(
+    visitorsQuery({ days: '30', q: '', sort: 'last_seen', dir: 'desc', limit: 50, offset: 0 }),
+    '?days=30&sort=last_seen&dir=desc&limit=50');
+  assert.equal(
+    visitorsQuery({ days: '7', q: ' 2001:db8::1 ', sort: 'cost_usd', dir: 'asc', limit: 50, offset: 100 }),
+    '?days=7&q=2001%3Adb8%3A%3A1&sort=cost_usd&dir=asc&limit=50&offset=100');
+});
+
+test('nextVisitorSort: the same column flips; a new one starts biggest first, the address in order', () => {
+  const start = { key: 'last_seen', dir: 'desc' } as const;
+  assert.deepEqual(nextVisitorSort(start, 'last_seen'), { key: 'last_seen', dir: 'asc' });
+  assert.deepEqual(nextVisitorSort({ key: 'last_seen', dir: 'asc' }, 'last_seen'), { key: 'last_seen', dir: 'desc' });
+  assert.deepEqual(nextVisitorSort(start, 'cost_usd'), { key: 'cost_usd', dir: 'desc' });
+  assert.deepEqual(nextVisitorSort(start, 'ip'), { key: 'ip', dir: 'asc' });
+});
+
+test('pageSpan: the last page stops at the total, and an empty list is 0 to 0', () => {
+  assert.deepEqual(pageSpan(0, 50, 312), { from: 1, to: 50 });
+  assert.deepEqual(pageSpan(300, 50, 312), { from: 301, to: 312 });
+  assert.deepEqual(pageSpan(0, 50, 0), { from: 0, to: 0 });
+});
+
+test('shortAgent: the browser that is really running, not every name its User-Agent lists', () => {
+  const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  assert.equal(shortAgent(chrome), 'Chrome 131, Windows');
+  // Edge says "Chrome" and "Safari" too.
+  assert.equal(shortAgent(`${chrome} Edg/131.0.0.0`), 'Edge 131, Windows');
+  assert.equal(
+    shortAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'),
+    'Safari 18, iOS');
+  assert.equal(
+    shortAgent('Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0'),
+    'Firefox 133, Linux');
+  assert.equal(
+    shortAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'),
+    'Chrome 131, Android');
+  // A script is shown as it calls itself; nothing is nothing.
+  assert.equal(shortAgent('curl/8.5.0'), 'curl/8.5.0');
+  assert.equal(shortAgent(''), '');
+  assert.equal(shortAgent(null), '');
+});
+
+/* ------------------------------------------------------------------ speech limits */
+
+test('wholeInput: junk, a minus and an empty box all read as 0, which means no limit', () => {
+  assert.equal(wholeInput('500'), 500);
+  assert.equal(wholeInput(' 30 '), 30);
+  assert.equal(wholeInput('12.9'), 12);
+  assert.equal(wholeInput('-5'), 0);
+  assert.equal(wholeInput('abc'), 0);
+  assert.equal(wholeInput(''), 0);
+});
+
+test('clipCharsLimit: the tighter of the character limit and the seconds limit, 0 when neither', () => {
+  assert.equal(clipCharsLimit(0, 0, 16.7), 0);
+  assert.equal(clipCharsLimit(500, 0, 16.7), 500);
+  assert.equal(clipCharsLimit(0, 30, 16.7), 501);
+  assert.equal(clipCharsLimit(500, 20, 16.7), 334);
+  // With the server's unrounded rate (1000 characters a minute) 20 seconds is 333, which is
+  // what the server enforces; a rate rounded to 16.7 would promise one character too many.
+  assert.equal(clipCharsLimit(0, 20, 1000 / 60), 333);
+  assert.equal(clipCharsLimit(200, 20, 16.7), 200);
+  assert.equal(clipCharsLimit(0, 30, 0), 0);
+});
+
+test('the per-address rule may set the four speech limits', () => {
+  const keys = IP_RULE_KEYS.map(([k]) => k);
+  for (const k of ['max_tts_chars', 'max_tts_seconds', 'max_tts_chars_per_day', 'max_tts_minutes_per_day']) {
+    assert.ok(keys.includes(k), k);
+  }
+});
+

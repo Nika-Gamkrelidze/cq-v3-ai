@@ -103,6 +103,171 @@ export function parseOverrides(raw: Readonly<Record<string, string>>): {
   return { ok: true, limits };
 }
 
+/* ------------------------------------------- anonymous visitors and their spend */
+
+/** The periods the visitors list and the accounts' spend can look back over, in days. Nothing
+    older carries an address: the server erases them after 90 days. */
+export const PERIODS = ['1', '7', '30', '90'] as const;
+export const DEFAULT_PERIOD = '30';
+
+/** US dollars, as the usage page prints them (`app/usage/logic.ts::usd`): whole cents from $1
+    up, four decimals below a dollar (one call often costs a fraction of a cent), anything above
+    zero but under $0.0001 as "<$0.0001" and not a zero that reads as free. Null is the app's
+    "no value" glyph: no price is not the same as $0. */
+export function usd(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return '\u2014';
+  const abs = Math.abs(n);
+  if (abs > 0 && abs < 0.0001) return '<$0.0001';
+  const digits = abs >= 1 || abs === 0 ? 2 : 4;
+  return n.toLocaleString('en-US', {
+    style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits,
+  });
+}
+
+/** A dollar box of the limits form as the number to save: a comma is read as the decimal
+    point, and anything that is not a non-negative number is 0, which the server reads as "no
+    cap" (it refuses a negative one with a 422 that would say nothing useful here). */
+export function moneyInput(raw: string): number {
+  const n = Number((raw || '').trim().replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** The limits one address may have its own value for, in the order the dialog shows them:
+    [key, label, kind]. `money` takes a fraction; the rest are whole numbers.
+    Mirrors `backend/app/services/visitors.py::RULE_LIMIT_KEYS`. */
+export const IP_RULE_KEYS: readonly (readonly [string, string, 'int' | 'money'])[] = [
+  ['max_analyses_per_day', 'adm.maxanalyses', 'int'],
+  ['max_tts_per_day', 'adm.maxtts', 'int'],
+  ['max_conversions_per_day', 'pb.reg.maxconv', 'int'],
+  ['max_audio_mb', 'adm.maxmb', 'int'],
+  ['max_tokens_per_day', 'adm.maxtokens', 'int'],
+  ['max_usd_per_day', 'adm.maxusd', 'money'],
+  ['max_tts_chars', 'adm.maxttschars', 'int'],
+  ['max_tts_seconds', 'adm.maxttsseconds', 'int'],
+  ['max_tts_chars_per_day', 'adm.maxttscharsday', 'int'],
+  ['max_tts_minutes_per_day', 'adm.maxttsminutesday', 'int'],
+] as const;
+
+/** A whole-number limit box → what is sent: junk, a fraction's tail and a minus all read as
+    0, which in this form means "no limit" (the server refuses a negative with a 422 whose
+    field list is not a sentence). */
+export function wholeInput(raw: string): number {
+  return Math.max(parseInt((raw || '').trim(), 10) || 0, 0);
+}
+
+/** What the two per-clip limits come to in characters at `rate` characters a second: the
+    tighter of the character limit and the seconds limit. 0 = no limit. Mirrors
+    `backend/app/services/speech_limits.py::clip_chars_limit`, so the hint under the boxes
+    names the number the server will enforce. */
+export function clipCharsLimit(maxChars: number, maxSeconds: number, rate: number): number {
+  const bySeconds = maxSeconds > 0 && rate > 0 ? Math.floor(maxSeconds * rate) : 0;
+  const both = [maxChars, bySeconds].filter(v => v > 0);
+  return both.length ? Math.min(...both) : 0;
+}
+
+/** The rule dialog's boxes for an existing rule (or empty ones for a new address). */
+export function ruleFormOf(limits: Readonly<Record<string, number>> | null | undefined): Record<string, string> {
+  return Object.fromEntries(IP_RULE_KEYS.map(([k]) => [k, String((limits || {})[k] ?? '')]));
+}
+
+/** Read the rule dialog back.
+
+    THE PUT REPLACES THE BLOB, as with an account's overrides: an empty box is "the normal
+    limit" and its key is simply absent; 0 is a real value, "no limit for this address". A box
+    that holds anything else than a non-negative number (whole, except dollars) fails the whole
+    submit: the limiter would not read it, and the operator would believe in a limit they
+    never got. */
+export function parseIpRule(raw: Readonly<Record<string, string>>): {
+  ok: boolean;
+  limits: Record<string, number>;
+} {
+  const limits: Record<string, number> = {};
+  for (const [key, , kind] of IP_RULE_KEYS) {
+    const value = (raw[key] || '').trim().replace(',', '.');
+    if (value === '') continue;
+    if (!(kind === 'money' ? /^\d+(\.\d+)?$/ : /^\d+$/).test(value)) return { ok: false, limits: {} };
+    limits[key] = Number(value);
+  }
+  return { ok: true, limits };
+}
+
+/** Does this look like ONE IP address? Only to catch a typo, a host name or a range before
+    the request: the server decides (and answers with a sentence when it disagrees). */
+export function looksLikeIp(raw: string): boolean {
+  const s = (raw || '').trim();
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (v4) return v4.slice(1).every(p => Number(p) <= 255);
+  return s.length >= 2 && s.length <= 45 && s.includes(':') && /^[0-9a-fA-F:.]+$/.test(s);
+}
+
+/** What a rule says about an address, as the chip to show: blocked wins over own limits. */
+export function ruleStatus(
+  rule: { blocked: boolean; limits: Readonly<Record<string, number>> } | null | undefined,
+): 'blocked' | 'own' | null {
+  if (!rule) return null;
+  if (rule.blocked) return 'blocked';
+  return Object.keys(rule.limits || {}).length ? 'own' : null;
+}
+
+/** How to take a block off. A rule that neither blocks nor sets a limit is refused by the
+    server (it would say nothing), so unblocking an address with no limits of its own REMOVES
+    the rule; one that has limits keeps them. */
+export function unblockVerb(rule: { limits: Readonly<Record<string, number>> }): 'delete' | 'put' {
+  return Object.keys(rule.limits || {}).length ? 'put' : 'delete';
+}
+
+/** The visitors list's query string. `q` and the defaults are left out, so the first load is
+    the bare path. */
+export function visitorsQuery(p: {
+  days: string; q: string; sort: string; dir: string; limit: number; offset: number;
+}): string {
+  const qs = new URLSearchParams();
+  qs.set('days', p.days);
+  if (p.q.trim()) qs.set('q', p.q.trim());
+  qs.set('sort', p.sort);
+  qs.set('dir', p.dir);
+  qs.set('limit', String(p.limit));
+  if (p.offset > 0) qs.set('offset', String(p.offset));
+  return `?${qs.toString()}`;
+}
+
+/** Clicking a column header: the same column flips direction; a new one starts biggest or
+    newest first, except the address, which starts in order. */
+export function nextVisitorSort(
+  cur: { key: string; dir: 'asc' | 'desc' }, key: string,
+): { key: string; dir: 'asc' | 'desc' } {
+  if (cur.key === key) return { key, dir: cur.dir === 'desc' ? 'asc' : 'desc' };
+  return { key, dir: key === 'ip' ? 'asc' : 'desc' };
+}
+
+/** "1 to 50 of 312", as numbers. `to` never passes `total`; an empty list is 0 and 0. */
+export function pageSpan(offset: number, limit: number, total: number): { from: number; to: number } {
+  if (!total) return { from: 0, to: 0 };
+  return { from: Math.min(offset + 1, total), to: Math.min(offset + limit, total) };
+}
+
+/** A browser's User-Agent as "Chrome 131, Windows": enough to tell a phone from a laptop and
+    one browser from another in a sign-in history. The full string stays available as a tooltip.
+    Order matters: Edge and Opera also say "Chrome", and Chrome also says "Safari". */
+export function shortAgent(ua: string | null | undefined): string {
+  const s = (ua || '').trim();
+  if (!s) return '';
+  const pick = (re: RegExp, name: string): string | null => {
+    const m = re.exec(s);
+    return m ? `${name} ${m[1]}` : null;
+  };
+  const browser = pick(/Edg(?:e|A|iOS)?\/(\d+)/, 'Edge') || pick(/OPR\/(\d+)/, 'Opera')
+    || pick(/Firefox\/(\d+)/, 'Firefox') || pick(/(?:Chrome|CriOS)\/(\d+)/, 'Chrome')
+    || (/Safari\//.test(s) ? pick(/Version\/(\d+)/, 'Safari') || 'Safari' : null);
+  const os = /Windows/.test(s) ? 'Windows'
+    : /Android/.test(s) ? 'Android'
+      : /iPhone|iPad|iPod/.test(s) ? 'iOS'
+        : /Mac OS X|Macintosh/.test(s) ? 'macOS'
+          : /Linux/.test(s) ? 'Linux' : '';
+  if (!browser) return os || (s.length > 40 ? `${s.slice(0, 40)}...` : s);
+  return os ? `${browser}, ${os}` : browser;
+}
+
 /* -------------------------------------------------------------- the default bot */
 
 export const BOT_LANGS = ['en', 'ka', 'ru'] as const;

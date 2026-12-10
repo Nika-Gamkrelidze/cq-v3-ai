@@ -166,12 +166,18 @@ UNCAPPED = {"enabled": True, "max_analyses_per_day": 0, "max_tts_per_day": 0,
 
 @pytest.fixture
 def anon_config(monkeypatch):
-    """Serve the anonymous settings blob from memory. With every cap uncapped, `check()`
-    returns before it touches the database — so this whole group runs with no Postgres and no
-    event-loop juggling, and any DB access would be a bug rather than a dependency."""
+    """Serve the anonymous settings blob from memory, and "no rule for this address" in place
+    of the one lookup an identified visitor costs (`anon_ip_rules`: a blocked address is
+    refused whatever the caps say, so that read cannot be skipped). With every cap uncapped
+    `check()` then returns without touching the database — so this whole group runs with no
+    Postgres and no event-loop juggling, and any other DB access would be a bug."""
     async def _cfg():
         return dict(UNCAPPED)
+
+    async def _no_rule(_ip):
+        return None
     monkeypatch.setattr(limits.settings_store, "get_anonymous_config", _cfg)
+    monkeypatch.setattr(limits.visitors, "rule_for", _no_rule)
 
 
 def _check(anon_key, kind="tts"):

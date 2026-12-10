@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { duration, markupOf, nextSort, pageRange, sortRows, usageQuery, usd } from '../../app/usage/logic.ts';
+import {
+  duration, kindLabel, markupOf, nextSort, pageRange, sortRows, usageQuery, usd, whoLabel,
+} from '../../app/usage/logic.ts';
 import { EMPTY_FILTERS, type Filters } from '../../app/usage/types.ts';
 
 /* The usage page's pure half. Each of these decides what the operator is shown as a number
@@ -186,4 +188,35 @@ test('markupOf: the percentage a cost became, and nothing without a cost', () =>
   assert.equal(markupOf({ cost_usd: 2, billed_usd: 2.5 }), 25);
   assert.equal(markupOf({ cost_usd: 0, billed_usd: 0 }), null);
   assert.equal(markupOf({ cost_usd: null, billed_usd: null }), null);
+});
+
+/* ------------------------------------------------------------------ caller address + who */
+
+test('usageQuery: the address filter is sent as ip, and left out when empty', () => {
+  assert.equal(usageQuery({ ...EMPTY_FILTERS, ip: '2001:db8::1' }), '?window=30d&ip=2001%3Adb8%3A%3A1');
+  assert.equal(usageQuery({ ...EMPTY_FILTERS, ip: '' }), '?window=30d');
+});
+
+/** A translator that knows three kinds, and echoes the key for anything else (as the real one does). */
+const tr = (key: string): string => ({
+  'usage.unattributed': 'Unattributed',
+  'usage.kind.anonymous': 'Anonymous visitor',
+  'usage.kind.user': 'Registered user',
+  'usage.kind.tenant': 'Workspace',
+} as Record<string, string>)[key] ?? key;
+
+test('kindLabel: a known kind is named, an unknown one is shown as it is', () => {
+  assert.equal(kindLabel(tr, 'anonymous'), 'Anonymous visitor');
+  assert.equal(kindLabel(tr, 'unattributed'), 'Unattributed');
+  assert.equal(kindLabel(tr, ''), 'Unattributed');
+  assert.equal(kindLabel(tr, 'robot'), 'robot');
+});
+
+test('whoLabel: the kind in words, a long id shortened, a short one kept', () => {
+  assert.equal(whoLabel(tr, 'anonymous'), 'Anonymous visitor');
+  assert.equal(whoLabel(tr, 'user:3f2a9c1e-7b1d-4c55-9d0a-111122223333'), 'Registered user · 3f2a9c1e…');
+  assert.equal(whoLabel(tr, 'tenant:apikey'), 'Workspace · apikey');
+  assert.equal(whoLabel(tr, null), 'Unattributed');
+  // An actor of a kind this page has no word for is not dressed up.
+  assert.equal(whoLabel(tr, 'robot:7'), 'robot:7');
 });

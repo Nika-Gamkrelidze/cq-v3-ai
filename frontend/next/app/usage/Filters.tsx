@@ -40,7 +40,7 @@ export function loadOverview(query: string, signal: AbortSignal): Promise<Overvi
 }
 
 /** The narrowing filters — everything but the period. */
-const NARROWING = ['client_id', 'group', 'provider', 'model', 'capability', 'status'] as const;
+const NARROWING = ['client_id', 'group', 'provider', 'model', 'capability', 'status', 'ip'] as const;
 
 /** YYYY-MM-DD in UTC, the day the server's `from`/`to` mean. */
 const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -173,6 +173,10 @@ export default function FilterBar({ filters, onFilter, t }: TabProps): JSX.Eleme
           <Select id={id('status')} value={filters.status} options={options.status}
             onChange={v => onFilter({ status: v as Filters['status'] })} />
         </Field>
+        <Field id={id('ip')} label={t('usage.filter.ip')}>
+          <IpInput id={id('ip')} value={filters.ip} placeholder={t('usage.filter.ip.ph')}
+            onCommit={v => onFilter({ ip: v })} />
+        </Field>
         {narrowed ? (
           <div style={{ flex: '0 0 auto' }}>
             <button type="button" className="ghost" onClick={clear}>{t('usage.filter.clear')}</button>
@@ -186,6 +190,32 @@ export default function FilterBar({ filters, onFilter, t }: TabProps): JSX.Eleme
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** The address filter. Typed text is committed on Enter or when the field is left, not per
+    keystroke: every committed value refetches the page's heaviest queries, and half an
+    address matches nothing (the filter is exact). */
+function IpInput({ id, value, placeholder, onCommit }: {
+  id: string; value: string; placeholder: string; onCommit: (v: string) => void;
+}): JSX.Element {
+  const [text, setText] = useState(value);
+  // The filter can change from outside (a row click, "Clear filters", a deep link).
+  useEffect(() => setText(value), [value]);
+  const commit = () => { const v = text.trim(); if (v !== value) onCommit(v); };
+  return (
+    <input
+      id={id}
+      type="text"
+      inputMode="text"
+      autoComplete="off"
+      spellCheck={false}
+      value={text}
+      placeholder={placeholder}
+      onChange={e => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => { if (e.key === 'Enter') commit(); }}
+    />
   );
 }
 

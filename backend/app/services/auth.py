@@ -272,6 +272,9 @@ async def resolve_principal(
     x_cq_tenant: str = Header(default=""),
     x_act_as_tenant: str = Header(default=""),
 ) -> Principal:
+    # Where the request came from, for the usage rows this request writes (llm_usage.client_ip).
+    # Before any credential is checked: it is a fact about the request, not about who it is.
+    attribution.set_ip(client_ip(request))
     # 0. Credential exclusivity. Ambiguity is rejected before anything is verified, so the
     # resolution ORDER below can never be the thing that picks a tenant.
     presented = [n for n, v in (("X-CQ-Key", x_cq_key), ("X-Admin-Token", x_admin_token),

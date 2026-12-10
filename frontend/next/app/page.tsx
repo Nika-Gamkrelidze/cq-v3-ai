@@ -132,7 +132,7 @@ export default function PublicPage() {
             and it is why the two signed-in panels are excluded from the tree entirely rather
             than merely left inactive. */}
         <section className={panel('tts')}>
-          <TtsPanel ready={ready} signedIn={signedIn} onSpent={() => void loadLimits()} />
+          <TtsPanel ready={ready} signedIn={signedIn} limits={limits} onSpent={() => void loadLimits()} />
         </section>
 
         {signedIn ? (

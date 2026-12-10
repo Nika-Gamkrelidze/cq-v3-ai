@@ -1,7 +1,7 @@
 /* Pure helpers for the usage page: no React, no fetch, so `lib/__tests__/usage.test.mts` can
    drive them directly. */
 
-import type { Filters, SortDir, SortState, Totals } from './types';
+import type { Filters, SortDir, SortState, T, Totals } from './types';
 
 /** The query string for `/admin/usage/*`: the shared filters plus a tab's own params.
     Empty values are left out, so the server's defaults apply rather than an empty-string
@@ -19,7 +19,7 @@ export function usageQuery(
   } else {
     p.set('window', f.window);
   }
-  for (const k of ['client_id', 'group', 'provider', 'model', 'capability', 'status'] as const) {
+  for (const k of ['client_id', 'group', 'provider', 'model', 'capability', 'status', 'ip'] as const) {
     if (f[k]) p.set(k, f[k]);
   }
   for (const [k, v] of Object.entries(extra)) {
@@ -104,4 +104,25 @@ export function usd(n: number | null | undefined): string {
 export function markupOf(m: { cost_usd: number | null; billed_usd: number | null }): number | null {
   if (!m.cost_usd || m.billed_usd === null || m.billed_usd === undefined) return null;
   return ((m.billed_usd - m.cost_usd) / m.cost_usd) * 100;
+}
+
+/** "Anonymous visitor", "Registered user"… for the kind of an actor (the part of
+    `llm_usage.actor` before the colon). A kind this page has no word for is shown as is. */
+export function kindLabel(t: T, kind: string): string {
+  if (!kind || kind === 'unattributed') return t('usage.unattributed');
+  const key = `usage.kind.${kind}`;
+  const label = t(key);
+  return label === key ? kind : label;
+}
+
+/** Who a call belongs to, in words: the actor's kind, with a short form of its id after it
+    when there is one ("Registered user · 3f2a9c1e…"). The full value stays in the tooltip. */
+export function whoLabel(t: T, actor: string | null | undefined): string {
+  if (!actor) return t('usage.unattributed');
+  const i = actor.indexOf(':');
+  const kind = i < 0 ? actor : actor.slice(0, i);
+  const rest = i < 0 ? '' : actor.slice(i + 1);
+  const label = kindLabel(t, kind);
+  if (label === kind) return actor;
+  return rest ? `${label} · ${rest.length > 13 ? `${rest.slice(0, 8)}…` : rest}` : label;
 }

@@ -144,6 +144,105 @@ export interface AppUser {
   last_login_at: string | null;
   limits: Record<string, number>;
   used: { analyses?: number; tts?: number; conversions?: number };
+  /** Where the account was made and last signed in from. The server erases both after
+      `keep_days` (90), so an old account reads null here, not "unknown". */
+  signup_ip?: string | null;
+  last_login_ip?: string | null;
+  /** AI calls over the list's period. Zeros on the row a PUT returns: that route does not
+      look spend up, so the caller keeps the list's own copy (see UsersTab `putUser`). */
+  spend?: UserSpend;
+}
+
+export interface UserSpend {
+  calls: number;
+  tokens: number;
+  cost_usd: number;
+  unpriced_calls: number;
+  last_call_at: string | null;
+}
+
+export interface UserLogin {
+  kind: 'signup' | 'login' | string;
+  ip: string | null;
+  user_agent: string | null;
+  at: string | null;
+}
+
+/* ---- anonymous visitors (`/admin/anonymous/*`) ---- */
+
+/** An operator's rule for one address: blocked, or its own values for some anonymous limits.
+    A key absent from `limits` means "the normal limit"; 0 means no limit for this address. */
+export interface IpRule {
+  ip: string;
+  blocked: boolean;
+  limits: Record<string, number>;
+  note: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface VisitorRow {
+  ip: string;
+  first_seen: string | null;
+  last_seen: string | null;
+  calls: number;
+  failed: number;
+  tokens: number;
+  cost_usd: number;
+  unpriced_calls: number;
+  today_tokens: number;
+  today_usd: number;
+  analyses: number;
+  tts: number;
+  conversions: number;
+  rule: { blocked: boolean; limits: Record<string, number>; note: string | null } | null;
+}
+
+export interface VisitorsPayload {
+  days: number;
+  keep_days: number;
+  total: number;
+  limit: number;
+  offset: number;
+  sort: string;
+  dir: 'asc' | 'desc';
+  summary: {
+    visitors: number; visitors_today: number; calls: number; tokens: number; cost_usd: number;
+    unpriced_calls: number; today_tokens: number; today_usd: number;
+  };
+  no_address: { calls: number; tokens: number; cost_usd: number };
+  caps: { max_tokens_per_day: number; max_usd_per_day: number; max_usd_total_per_day: number };
+  rows: VisitorRow[];
+}
+
+/** `GET/PUT /admin/anonymous-limits`. The three spend caps are 0 = no cap. */
+export interface AnonLimits {
+  enabled?: boolean;
+  max_analyses_per_day?: number;
+  max_audio_mb?: number;
+  max_tts_per_day?: number;
+  max_conversions_per_day?: number;
+  max_tokens_per_day?: number;
+  max_usd_per_day?: number;
+  max_usd_total_per_day?: number;
+  /** What a visitor may turn into speech: characters and seconds per clip, characters and
+      minutes of audio per day. 0 = no limit. */
+  max_tts_chars?: number;
+  max_tts_seconds?: number;
+  max_tts_chars_per_day?: number;
+  max_tts_minutes_per_day?: number;
+  features?: { analyze?: boolean; tts?: boolean };
+}
+
+/** `GET /admin/anonymous/speech-rate`: what a clip limit in seconds is turned into characters
+    with, and whether this deployment measured it or still uses the rule of thumb. */
+export interface SpeechRate {
+  /** Unrounded on purpose: multiplied by the seconds box it must give the server's own
+      character count. Round it only for display. */
+  chars_per_second: number;
+  clips: number;
+  measured: boolean;
+  needs_clips: number;
 }
 
 export interface Voice {

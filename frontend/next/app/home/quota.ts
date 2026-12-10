@@ -34,6 +34,17 @@ export interface LimitsSnapshot {
       "this server does not report it" — NOT `false`, which is why the test below is `=== false`. */
   visitor_identified?: boolean;
   max_conversions_per_day?: number;
+  /** Present only when the operator set a speech limit for anonymous visitors
+      (`services/speech_limits.py::snapshot`). A null inside it means "no limit of that kind". */
+  speech?: {
+    /** The most characters ONE clip may have: the tighter of the character limit and the
+        clip-length limit turned into characters. */
+    clip_chars?: number | null;
+    clip_seconds?: number | null;
+    /** What today still allows, in characters: the tighter of the daily character limit and
+        the daily minutes turned into characters. */
+    day_chars_left?: number | null;
+  };
   remaining?: {
     analyses?: number | null;
     tts?: number | null;
@@ -86,3 +97,44 @@ export function conversionAllowance(d: LimitsSnapshot | null): { max: number; le
   const left = d?.remaining?.conversions ?? max;
   return { max, left };
 }
+
+/* ---------------- what an anonymous visitor may turn into speech ---------------- */
+
+/** The numbers the text box counts against, or null when the server names none (a signed-in
+    caller, an older server, or an operator who set no speech limit): then nothing is shown and
+    nothing is checked here. `clip` and `dayLeft` are each null when that one is not limited. */
+export function speechAllowance(d: LimitsSnapshot | null): { clip: number | null; dayLeft: number | null } | null {
+  const s = d && d.anonymous ? d.speech : null;
+  if (!s) return null;
+  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const clip = num(s.clip_chars);
+  const dayLeft = num(s.day_chars_left);
+  if (clip === null && dayLeft === null) return null;
+  return { clip: clip === 0 ? null : clip, dayLeft };
+}
+
+/** Characters as the server counts them (Python `len`: code points, so an emoji is one and
+    not the two UTF-16 units of `.length`). */
+export const charCount = (text: string): number => Array.from(text).length;
+
+/** Is this text over what the snapshot allows? The key of the sentence to show, or null.
+    Only a first line of defence so a visitor is told while typing: the server decides, and its
+    refusal carries the same codes. */
+export function speechOver(
+  a: { clip: number | null; dayLeft: number | null } | null, chars: number,
+): 'clip' | 'day' | null {
+  if (!a) return null;
+  if (a.clip !== null && chars > a.clip) return 'clip';
+  if (a.dayLeft !== null && chars > a.dayLeft) return 'day';
+  return null;
+}
+
+/** The server's refusal codes for a speech limit (`speech_limits.decide`). A refusal with one
+    of these is shown in the visitor's language with the numbers it carries; anything else
+    keeps the server's own sentence. */
+export const SPEECH_CODES = ['tts_text_too_long', 'tts_clip_too_long', 'tts_daily_chars', 'tts_daily_audio'] as const;
+
+export function speechRefusalKey(code: unknown): string | null {
+  return (SPEECH_CODES as readonly unknown[]).includes(code) ? `tts.err.${code as string}` : null;
+}
+

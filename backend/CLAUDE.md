@@ -35,6 +35,10 @@ the shared TEI encoder must not share that event loop or pool (the worker has it
   worker runs it — claim/throttle/resume live in `services/kb_reembed`).
 - `retention_purge` — deletes anonymous submissions past their retention deadline (files, then
   rows), hence the shared `media` volume.
+  Also erases network addresses older than 90 days everywhere a request leaves one
+  (`visitors.purge_ips`: usage rows, recordings, TTS, accounts, sign-in history, per-address
+  counters; a visitor's `anon_key` on recordings and TTS rows is the same address and goes
+  with it).
 - `convert_sweep` — removes expired converted-audio ZIPs (`audio_convert`).
 - `health_purge` — hourly `health_metrics.purge(retention_days)` over `system_metrics` /
   `tenant_load`. The **sampler and load flusher themselves run in the api** (lifespan tasks,

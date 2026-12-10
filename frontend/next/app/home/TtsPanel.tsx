@@ -4,9 +4,11 @@ import { AudioPlayer, type PlayerHandle } from '@/components/AudioPlayer';
 import { Select } from '@/components/ui/Select';
 import { Tip } from '@/components/ui/Tip';
 import { toast } from '@/components/ui/Toast';
+import { count } from '@/lib/format';
 import { apiBase, apiGetOrNull, scopedHeaders } from '@/lib/session';
 import { useI18n } from '@/lib/useI18n';
 import { AdvancedVoice } from './AdvancedVoice';
+import { charCount, speechAllowance, speechOver, speechRefusalKey, type LimitsSnapshot } from './quota';
 import {
   ADV_DEFAULTS, advBody, advCaps, advEffectiveModel, advLoad, advSave, isV3,
   type AdvState, type TtsModel,
@@ -37,6 +39,14 @@ interface Voice { voice_id: string; name?: string; category?: string; is_default
 /** `POST /tts` answers with audio, not JSON, so it cannot go through `apiGet`/`apiSend`.
     The refusal path is JSON, and the server's own `detail` is preferred over our wording —
     it is specific, already about this request, and was written to be shown. */
+/** A refusal the server explained with a machine code and numbers (a speech limit): the
+    caller says it in the visitor's language. `message` is still the server's own sentence. */
+class Refused extends Error {
+  constructor(message: string, readonly code: string, readonly numbers: Record<string, string | number>) {
+    super(message);
+  }
+}
+
 async function synthesize(body: unknown, scope: 'user' | 'public', fallback: string, offline: string): Promise<Blob> {
   let r: Response;
   try {
@@ -51,18 +61,27 @@ async function synthesize(body: unknown, scope: 'user' | 'public', fallback: str
     throw new Error(offline);
   }
   if (!r.ok) {
-    const d = await r.json().catch(() => ({})) as { detail?: string };
-    throw new Error(d.detail || fallback);
+    const d = await r.json().catch(() => ({})) as { detail?: string; code?: string } & Record<string, unknown>;
+    const detail = typeof d.detail === 'string' ? d.detail : '';
+    if (typeof d.code === 'string') {
+      const numbers: Record<string, string | number> = {};
+      for (const [k, v] of Object.entries(d)) if (typeof v === 'number') numbers[k] = v;
+      throw new Refused(detail || fallback, d.code, numbers);
+    }
+    throw new Error(detail || fallback);
   }
   return r.blob();
 }
 
-export function TtsPanel({ ready, signedIn, onSpent }: {
+export function TtsPanel({ ready, signedIn, limits, onSpent }: {
   /** The session has been read. Nothing loads before it, because the Georgian default below
       depends on it and a dropdown that re-picks itself a tick after paint is worse than one
       that arrives a tick late. */
   ready: boolean;
   signedIn: boolean;
+  /** `GET /limits`. Only its `speech` part is read here: what an anonymous visitor may turn
+      into speech, shown as a character count under the text box. */
+  limits: LimitsSnapshot | null;
   /** A clip was generated: the allowance banner has to count down. */
   onSpent: () => void;
 }) {
@@ -220,10 +239,21 @@ export function TtsPanel({ ready, signedIn, onSpent }: {
     }
   };
 
+  // What an anonymous visitor may turn into speech, when the operator set a limit. The count
+  // is of the text as it will be sent (trimmed), in the characters the server counts.
+  const allowance = speechAllowance(limits);
+  const chars = charCount(text.trim());
+  const over = speechOver(allowance, chars);
+  const overText = (which: 'clip' | 'day'): string => (which === 'clip'
+    ? t('tts.err.tts_text_too_long', { limit: count(allowance?.clip), chars: count(chars) })
+    : t('tts.over.day', { left: count(allowance?.dayLeft), chars: count(chars) }));
+
   const synth = async () => {
     const body = text.trim();
     setErr('');
     if (!body) { setErr(t('tts.needtext')); return; }
+    // Said here rather than by a refused request: the numbers are already on the page.
+    if (over) { setErr(overText(over)); return; }
     setBusy(true);
     try {
       const blob = await synthesize(
@@ -237,7 +267,11 @@ export function TtsPanel({ ready, signedIn, onSpent }: {
       );
       playInto(URL.createObjectURL(blob), 'speech.mp3');
     } catch (e) {
-      const msg = e instanceof Error ? e.message : t('toast.error');
+      // A speech limit is said in the visitor's language, with the numbers the server sent.
+      const key = e instanceof Refused ? speechRefusalKey(e.code) : null;
+      const msg = key && e instanceof Refused
+        ? t(key, Object.fromEntries(Object.entries(e.numbers).map(([k, v]) => [k, count(Number(v))])))
+        : e instanceof Error ? e.message : t('toast.error');
       setErr(msg);
       toast(msg, 'err');
     } finally {
@@ -276,6 +310,14 @@ export function TtsPanel({ ready, signedIn, onSpent }: {
       <div style={{ marginTop: 14 }}>
         <label htmlFor="ttsText">{t('f.text')}</label>
         <textarea id="ttsText" value={text} placeholder={t('tts.text_ph')} onChange={e => setText(e.target.value)} />
+        {allowance ? (
+          <div className="hint" aria-live="polite" style={over ? { color: 'var(--coral)' } : undefined}>
+            {allowance.clip !== null
+              ? t('tts.count.limit', { n: count(chars), max: count(allowance.clip) })
+              : t('tts.count', { n: count(chars) })}
+            {allowance.dayLeft !== null ? ` · ${t('tts.count.left', { left: count(allowance.dayLeft) })}` : ''}
+          </div>
+        ) : null}
         {/* The bracket-tag tip belongs to the MODEL, not to the Customise toggle: v3 reads
             [whispers] out of the text whether or not the sliders are in play. */}
         {isV3(effectiveModel) ? <div className="hint">{t('tts.v3tip')}</div> : null}

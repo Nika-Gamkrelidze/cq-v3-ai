@@ -340,6 +340,7 @@ class UsageFilter:
     provider: str | None = None
     model: str | None = None
     actor: str | None = None
+    ip: str | None = None       # the caller's address (llm_usage.client_ip), exact
     status: str | None = None   # "ok" | "failed"
     q: str | None = None
 
@@ -361,7 +362,7 @@ def parse_filter(*, window: str | None = None, from_: str | None = None, to: str
                  feature: str | None = None, capability: str | None = None,
                  provider: str | None = None, model: str | None = None,
                  actor: str | None = None, status: str | None = None, q: str | None = None,
-                 now: datetime | None = None) -> UsageFilter:
+                 ip: str | None = None, now: datetime | None = None) -> UsageFilter:
     """Query parameters -> a validated filter, or FilterError.
 
     `from`/`to` are whole UTC days and REPLACE the window when either is given: `to` includes
@@ -406,7 +407,8 @@ def parse_filter(*, window: str | None = None, from_: str | None = None, to: str
         raise FilterError("`status` must be ok or failed.")
     return UsageFilter(window=resolved, start=start, end=end, client_id=cid, group=grp,
                        feature=_clean(feature), capability=cap, provider=_clean(provider),
-                       model=_clean(model), actor=_clean(actor), status=st, q=_clean(q))
+                       model=_clean(model), actor=_clean(actor), ip=_clean(ip), status=st,
+                       q=_clean(q))
 
 
 def where_sql(f: UsageFilter, alias: str = "u", *, first: int = 1,
@@ -442,6 +444,8 @@ def where_sql(f: UsageFilter, alias: str = "u", *, first: int = 1,
         add(f"{a}.model = $?", f.model)
     if f.actor and "actor" not in skip:
         add(f"{a}.actor = $?", f.actor)
+    if f.ip and "ip" not in skip:
+        add(f"{a}.client_ip = $?", f.ip)
     if f.status and "status" not in skip:
         clauses.append(f"{a}.ok" if f.status == "ok" else f"NOT {a}.ok")
     return " AND ".join(clauses), args

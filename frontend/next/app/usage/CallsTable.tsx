@@ -1,7 +1,7 @@
 'use client';
 import type { JSX, ReactNode } from 'react';
 import { CLIP, LINK, NUM, TenantCell } from './listKit';
-import { cached, fmt, providerModel, usd, when } from './logic';
+import { cached, fmt, providerModel, usd, when, whoLabel } from './logic';
 import { CallMoney, Consumed, SortTh, StatusPill, groupLabel } from './parts';
 import type { CallRow, SortState, T } from './types';
 
@@ -12,7 +12,7 @@ import type { CallRow, SortState, T } from './types';
 
 export type CallCol =
   | 'time' | 'tenant' | 'analyser' | 'feature' | 'kind' | 'model' | 'in' | 'out' | 'cached'
-  | 'total' | 'consumed' | 'cost' | 'billed' | 'latency' | 'status' | 'source';
+  | 'total' | 'consumed' | 'cost' | 'billed' | 'latency' | 'status' | 'source' | 'who';
 
 /** A feature's readable name ("Claim verdicts"); a label added on the server after this
     dictionary was written shows as the raw label rather than as a key name. */
@@ -39,6 +39,8 @@ interface Ctx {
   onConversation?: (conversationId: string, callId: string) => void;
   onTenant?: (clientId: string) => void;
   activeTenant: string;
+  onIp?: (ip: string) => void;
+  activeIp: string;
 }
 
 interface ColDef {
@@ -58,6 +60,25 @@ const COLS: Record<CallCol, ColDef> = {
     cell: (r, c) => c.onTenant
       ? <TenantCell id={r.client_id} name={r.tenant_name} active={c.activeTenant} onFilter={c.onTenant} t={c.t} />
       : (r.tenant_name || c.t('usage.unattributed')),
+  },
+  // Who made the call and from which address. The address narrows the page to itself.
+  who: {
+    head: 'usage.th.user', num: false,
+    cell: (r, c) => (
+      <>
+        <div style={{ whiteSpace: 'nowrap' }} title={r.actor ?? undefined}>{whoLabel(c.t, r.actor)}</div>
+        {r.client_ip ? (
+          <div className="hint" style={{ whiteSpace: 'nowrap' }}>
+            {c.onIp && c.activeIp !== r.client_ip ? (
+              <button type="button" style={LINK} title={c.t('usage.ip.filter')}
+                onClick={() => c.onIp?.(r.client_ip as string)}>
+                {r.client_ip}
+              </button>
+            ) : r.client_ip}
+          </div>
+        ) : null}
+      </>
+    ),
   },
   analyser: {
     head: 'ul.th.analyser', sort: 'feature', num: false,
@@ -146,7 +167,8 @@ const COLS: Record<CallCol, ColDef> = {
 };
 
 export function CallsTable({
-  rows, cols, t, sort, onSort, onRecording, onConversation, onTenant, activeTenant = '', compact = false,
+  rows, cols, t, sort, onSort, onRecording, onConversation, onTenant, activeTenant = '', onIp,
+  activeIp = '', compact = false,
 }: {
   rows: CallRow[];
   cols: CallCol[];
@@ -158,10 +180,13 @@ export function CallsTable({
   onConversation?: (conversationId: string, callId: string) => void;
   onTenant?: (clientId: string) => void;
   activeTenant?: string;
+  /** Narrow the page to one caller address (the `who` column's link). */
+  onIp?: (ip: string) => void;
+  activeIp?: string;
   /** Smaller type for the tables nested under a drill-down's headings. */
   compact?: boolean;
 }): JSX.Element {
-  const ctx: Ctx = { t, onRecording, onConversation, onTenant, activeTenant };
+  const ctx: Ctx = { t, onRecording, onConversation, onTenant, activeTenant, onIp, activeIp };
   return (
     <div className="table-wrap">
       <table style={compact ? { fontSize: 12.5 } : undefined}>

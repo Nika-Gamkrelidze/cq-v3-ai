@@ -327,7 +327,7 @@ CALL_KEYS = {
     "id", "created_at", "client_id", "tenant_name", "slug", "feature", "group", "capability",
     "provider", "model", "input_tokens", "output_tokens", "cache_read_tokens",
     "cache_creation_tokens", "total_tokens", "audio_seconds", "characters", "latency_ms", "ok",
-    "byo", "actor", "job_id", "filename", "conversation_id", "conversation_ref", "channel",
+    "byo", "actor", "client_ip", "job_id", "filename", "conversation_id", "conversation_ref", "channel",
     "turn_id", "turn_role", "turn_preview", "summary_id", "cost_usd", "billed_usd", "markup_pct",
     "price_id"}
 

@@ -72,6 +72,19 @@ export default function UsagePage() {
       setTab('overview');
       history.replaceState(null, '', window.location.pathname + window.location.search);
     }
+    // The console's visitors list links here as /usage?tab=calls&ip=<address>. Honoured once
+    // and removed from the URL, for the same reason as the hash above.
+    const params = new URLSearchParams(window.location.search);
+    const ip = (params.get('ip') || '').trim();
+    const wantTab = params.get('tab');
+    if (ip || isTab(wantTab)) {
+      if (ip) setFilters(f => ({ ...f, ip }));
+      if (isTab(wantTab)) setTab(wantTab);
+      params.delete('ip');
+      params.delete('tab');
+      const rest = params.toString();
+      history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''));
+    }
     setReady(true);
   }, []);
 

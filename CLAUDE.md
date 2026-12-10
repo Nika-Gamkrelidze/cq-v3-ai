@@ -510,6 +510,35 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   the price in force; nothing is saved until the operator ticks rows. Dated changes on the page
   ("$1.50 starting January 1, 2027") come back as **scheduled versions** and are saved as
   future rows. The price form has the same lookup for one model (*Fill from the official page*).
+- **Visitors: what an address may cost, and who spent what from where** (2026-12-10;
+  `services/visitors.py`, `routers/visitors_admin.py` at `/admin/anonymous/{visitors,ip-rules}`,
+  `db/visitors.sql`, console `app/console/VisitorsPanel.tsx` in the *Anonymous limits* tab,
+  `UsersTab.tsx`; superadmin only). Every request-driven AI usage row carries the caller's
+  address (`llm_usage.client_ip`, set by `resolve_principal` through `attribution.set_ip`, NULL
+  for worker-driven calls), so spend adds up per anonymous visitor, per registered account and
+  per address. **Anonymous limits** gained the converter's files a day (was a built-in 60) and
+  three SPEND caps, all 0 = off until set: tokens and dollars per address per day
+  (`max_tokens_per_day`, `max_usd_per_day`) and dollars for all visitors together
+  (`max_usd_total_per_day`). **A rule for one address** (`anon_ip_rules`): blocked (403 at every
+  anonymous door, and no sign-up from it), or its own values for the anonymous limits (an
+  explicit 0 = no cap). The **Visitors** list is one row per address over today / 7 / 30 / 90
+  days: first and last seen, AI calls, tokens, cost, today's cost, the day counters, the rule,
+  and a link to that address's calls on `/usage`. **Registered accounts** keep `signup_ip`,
+  `last_login_ip` and a sign-in history (`user_logins`: sign-up and every sign-in, with the
+  browser; `GET /admin/users/{id}/logins`); the Users tab shows them with each account's
+  tokens and cost for the period. **`/usage`** filters by address (`ip=`, also
+  `/usage?tab=calls&ip=…`), lists a *By IP address* breakdown, and the call log has a *Who*
+  column (actor + address).
+  **Speech generation limits for visitors** (same day; `services/speech_limits.py`, checked in
+  `routers/tts.py` before the daily clip is reserved): four more anonymous limits, all 0 = off,
+  each also settable in an address rule: characters in one clip (`max_tts_chars`), the longest
+  clip in seconds (`max_tts_seconds`), characters per address per day
+  (`max_tts_chars_per_day`) and minutes of generated audio per address per day
+  (`max_tts_minutes_per_day`). A refusal is JSON with a `code` (`tts_text_too_long` 400,
+  `tts_clip_too_long` 400, `tts_daily_chars` 429, `tts_daily_audio` 429) and the numbers; the
+  public form translates it and shows a live count under the text box ("68 / 333 characters ·
+  1,000 left today") from `GET /limits` → `speech`. The console shows the rate in use
+  (`GET /admin/anonymous/speech-rate`).
 - **CRM analyser — fill the customer's CRM form from a call** (`services/crm_form.py` the
   definition and its rules, `crm_extract.py` the fill, `crm_store.py`, `crm_xlsx.py`,
   `crm_presets.py`, `routers/crm.py`, `db/crm.sql`; format reference **`docs/CRM_FORMS.md`**).
@@ -692,6 +721,38 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   presses on production (2026-11-10) showed three faults — an ambiguous audio rule picked a
   different per-minute figure each time, a chat model used for transcription was looked up as
   speech-only, and misquoted rows were rejected — which this design fixes.
+- **Visitor rules that must not regress** (`limits._anon_guard`, `services/visitors.py`).
+  The spend caps READ `llm_usage` (tokens, and `cost_usd` at the price list's cost), they do
+  not count requests, and a usage row is written after its call returns: a cap stops the NEXT
+  request, never the one in flight. A call with no price adds tokens and $0, so a dollar cap
+  only works for models that have a price row. The day is UTC. The guard runs in `reserve`,
+  `check` AND `require_feature` (score / tone / summarise spend tokens without a unit of their
+  own). A rule's limits replace the tier's key by key, but `max_usd_total_per_day` is never
+  taken from a rule: it is everyone's ceiling. A rule is for ONE valid address, stored in its
+  shortest spelling (`visitors.norm_ip`), and one that neither blocks nor sets a limit is
+  refused. **Addresses are personal data and are erased after 90 days**
+  (`visitors.IP_KEEP_DAYS`, owner's decision; `visitors.purge_ips` in the worker's
+  `retention_purge`): from usage rows, recordings, TTS requests and accounts (set NULL), and
+  the sign-in history, the per-address day counters (`anon_usage`) and sign-up counters (rows
+  deleted). Tokens and cost stay. An operator's rule is not a visitor's trace and is kept until
+  removed. `visitors.sql` is applied BEFORE `pricing.sql`, and the worker waits for
+  `anon_ip_rules` and `llm_usage.client_ip` before its first duty.
+- **Speech limits for visitors — rules that must not regress** (`services/speech_limits.py`).
+  A clip's length exists only after the provider has been paid for it, so the per-clip seconds
+  limit is checked against an ESTIMATE: characters / characters-per-second, one deployment-wide
+  rate (1,000 characters a minute until 20 clips of the last 30 days have a measured length,
+  then measured, clamped 6-30, cached 10 min). One rate for every language on purpose: the
+  page shows the visitor the same character count the server enforces. The day's minutes add
+  the MEASURED length of each generated clip (`tts_requests.audio_seconds`, read from the MP3's
+  frames by `mp3_seconds`, pure Python, no ffmpeg; a clip whose length could not be read counts
+  at the estimate) and estimate only the clip being asked for. The length is NOT written to
+  the usage row's `audio_seconds`: that column prices speech-to-text by the hour and would
+  bill a synthesis twice. The check runs BEFORE `limits.reserve`, so a refused text costs no
+  daily clip and no provider call. It applies to identified anonymous visitors only (accounts,
+  workspaces and the operator are not limited by it). The rule itself is one pure function,
+  `decide`; the route and the `/limits` snapshot both go through `clip_chars_limit`, the
+  console's hint mirrors it (`logic.ts::clipCharsLimit`) and receives the rate UNROUNDED (a
+  rounded 16.7 promised 334 characters where the server allows 333).
 - **NOC rules that must not regress** (`services/noc.py`, `worker.py::_heartbeat`). The worker
   writes `worker_heartbeat` after every duty iteration — successes at most every 30 s (the 5 s
   `apply_accepted_proposals` tick would otherwise write constantly), failures always — and never
@@ -1133,6 +1194,27 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   session. **Not done:** no "analyse this call" on demand (the owner chose a fixed nightly time);
   the IRAO deploy (git pull, migrate, `cq.apiKey`) is the owner's; nothing has run end to end
   against IRAO's real PBX yet.
+- **2026-12-10 — anonymous spend limits, addresses, and spend per visitor and account.** The
+  owner asked for anonymous limits in the console, the IP of anonymous and registered users on
+  record, and each one's tokens and price. The count limits already existed; decided by four
+  questions: add token + dollar caps per address, the converter field, a block/own-limits rule
+  per address and a total dollar cap; show it in the console lists and on `/usage`; keep a full
+  sign-in history; erase addresses after 90 days and keep the cost. Built as §3/§4 describe.
+  **Not done:** the three spend caps start at 0 (off) and nothing is capped until the operator
+  sets numbers in *Anonymous limits*; rows written before this deploy have no address, so the
+  Visitors list starts empty and older anonymous spend shows as "no address"; a rule is one
+  address, not a range; failed sign-ins are not recorded; workspace (tenant) users' sign-ins
+  are not recorded; the public page says nothing new about storing addresses.
+- **2026-12-10 (later) — speech generation limits for visitors.** The owner asked to control
+  how long a generated clip may be, how many characters, and the amount of audio per day.
+  Built as §3/§4 describe: four limits in *Anonymous limits* (and per address), a live count on
+  the public form, refusals in the visitor's language. Looked at in a browser on a local
+  instance (console form and rule dialog, Visitors, Users + sign-in history, `/usage` by
+  address, the public form's count and both refusal paths). **Not done:** all four start at 0
+  (off); the seconds limit is an estimate until 20 clips have been generated after the deploy
+  (clips stored before it have no measured length); no limit on the LENGTH of a recording a
+  visitor uploads for analysis (only its size in MB); the limits do not apply to registered
+  accounts.
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.

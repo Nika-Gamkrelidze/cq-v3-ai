@@ -4,7 +4,9 @@ import {
   ADV_DEFAULTS, advBody, advCaps, advEffectiveModel, advLoad, advReset,
   type AdvState, type ModelCaps,
 } from '../../app/home/ttsAdvanced.ts';
-import { conversionAllowance, quotaView } from '../../app/home/quota.ts';
+import {
+  charCount, conversionAllowance, quotaView, speechAllowance, speechOver, speechRefusalKey,
+} from '../../app/home/quota.ts';
 
 /* The public page's two pieces of pure logic.
    ==========================================
@@ -247,3 +249,46 @@ test('conversionAllowance: an unreported remainder falls back to the whole cap',
     { max: 60, left: 7 },
   );
 });
+
+/* --------------------------------------- what an anonymous visitor may turn into speech */
+
+test('speechAllowance: nothing is claimed unless the server names a speech limit', () => {
+  assert.equal(speechAllowance(null), null);
+  assert.equal(speechAllowance({ anonymous: true, enabled: true }), null);
+  assert.equal(speechAllowance({ anonymous: true, speech: {} }), null);
+  assert.equal(speechAllowance({ anonymous: true, speech: { clip_chars: null, day_chars_left: null } }), null);
+  // A signed-in caller has no speech limits, whatever the snapshot carries.
+  assert.equal(speechAllowance({ anonymous: false, speech: { clip_chars: 300 } }), null);
+});
+
+test('speechAllowance: each limit is reported on its own, and 0 left today is a real zero', () => {
+  assert.deepEqual(speechAllowance({ anonymous: true, speech: { clip_chars: 300 } }), { clip: 300, dayLeft: null });
+  assert.deepEqual(speechAllowance({ anonymous: true, speech: { day_chars_left: 0 } }), { clip: null, dayLeft: 0 });
+  assert.deepEqual(
+    speechAllowance({ anonymous: true, speech: { clip_chars: 300, clip_seconds: 20, day_chars_left: 1200 } }),
+    { clip: 300, dayLeft: 1200 });
+});
+
+test('speechOver: the clip limit is named before the day, and the limit itself fits', () => {
+  const a = { clip: 300, dayLeft: 100 };
+  assert.equal(speechOver(null, 99999), null);
+  assert.equal(speechOver(a, 100), null);
+  assert.equal(speechOver(a, 101), 'day');
+  assert.equal(speechOver(a, 301), 'clip');
+  assert.equal(speechOver({ clip: 300, dayLeft: null }, 300), null);
+  assert.equal(speechOver({ clip: null, dayLeft: 0 }, 1), 'day');
+});
+
+test('charCount: characters as the server counts them', () => {
+  assert.equal(charCount('გამარჯობა'), 9);
+  assert.equal(charCount('hi 👋'), 4);          // `.length` would say 5
+  assert.equal(charCount(''), 0);
+});
+
+test('speechRefusalKey: only the speech codes are translated here', () => {
+  assert.equal(speechRefusalKey('tts_daily_chars'), 'tts.err.tts_daily_chars');
+  assert.equal(speechRefusalKey('tts_clip_too_long'), 'tts.err.tts_clip_too_long');
+  assert.equal(speechRefusalKey('model_unavailable'), null);
+  assert.equal(speechRefusalKey(undefined), null);
+});
+

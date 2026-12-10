@@ -215,6 +215,9 @@ def _record(*, feature: str, client_id: str | None, integration_id: str | None, 
     `suggest_ref` that caused a bot or copilot call, the `summary_id` of a multi-call summary
     (read from the request context like the job), and the non-token units a voice provider
     bills by — `audio_seconds` and `characters`.
+
+    The caller's address (`client_ip`) is read from the request context too, so a visitor's
+    or an account's spend can be added up per address (db/visitors.sql).
     """
     ctx_actor, ctx_job = attribution.current()
     actor = actor or ctx_actor
@@ -247,6 +250,7 @@ def _record(*, feature: str, client_id: str | None, integration_id: str | None, 
         float(audio_seconds) if audio_seconds is not None else None,
         int(characters) if characters is not None else None,
         bool(batch),
+        attribution.current_ip(),
     )
     try:
         task = asyncio.create_task(_write_usage(row))
@@ -306,9 +310,11 @@ async def _write_usage(row: tuple) -> None:
                                        cache_read_tokens, cache_creation_tokens, latency_ms, ok,
                                        actor, job_id, byo, provider, connection_id,
                                        capability, conversation_id, turn_id, suggest_ref,
-                                       summary_id, audio_seconds, characters, batch)
+                                       summary_id, audio_seconds, characters, batch,
+                                       client_ip)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::uuid, $13, $14,
-                        $15::uuid, $16, $17::uuid, $18::uuid, $19, $20::uuid, $21, $22, $23)
+                        $15::uuid, $16, $17::uuid, $18::uuid, $19, $20::uuid, $21, $22, $23,
+                        $24)
                 """, *row)
     except Exception as exc:  # noqa: BLE001 — cost accounting can never break a turn
         log.warning("llm_usage write failed: %s", exc)

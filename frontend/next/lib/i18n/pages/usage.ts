@@ -96,7 +96,16 @@ export const en: Dict = {
   'usage.row.filter': 'Show only this',
   'usage.chart.hour': 'Tokens per hour',
   'usage.chart.day': 'Tokens per day',
-  'usage.chart.calls': 'Calls: {calls} · failed: {failed}',
+  'usage.chart.calls': 'Calls: {calls} · failed: {failed}',  'usage.filter.ip': 'IP address',
+  'usage.filter.ip.ph': 'e.g. 203.0.113.7',
+  'usage.ip.filter': 'Show only calls from this address',
+  'usage.byip': 'By IP address',
+  'usage.th.usedby': 'Used by',
+  'usage.kind.anonymous': 'Anonymous visitor',
+  'usage.kind.user': 'Registered user',
+  'usage.kind.tenant': 'Workspace',
+  'usage.kind.superadmin': 'Operator',
+  'usage.kind.integration': 'Chat service',
 };
 
 export const ka: Dict = {
@@ -192,7 +201,16 @@ export const ka: Dict = {
   'usage.row.filter': 'მხოლოდ ამის ჩვენება',
   'usage.chart.hour': 'ტოკენები საათში',
   'usage.chart.day': 'ტოკენები დღეში',
-  'usage.chart.calls': 'გამოძახებები: {calls} · შეცდომით: {failed}',
+  'usage.chart.calls': 'გამოძახებები: {calls} · შეცდომით: {failed}',  'usage.filter.ip': 'IP მისამართი',
+  'usage.filter.ip.ph': 'მაგ. 203.0.113.7',
+  'usage.ip.filter': 'მხოლოდ ამ მისამართის გამოძახებების ჩვენება',
+  'usage.byip': 'IP მისამართების მიხედვით',
+  'usage.th.usedby': 'ვინ იყენებდა',
+  'usage.kind.anonymous': 'ანონიმური ვიზიტორი',
+  'usage.kind.user': 'რეგისტრირებული მომხმარებელი',
+  'usage.kind.tenant': 'ორგანიზაცია',
+  'usage.kind.superadmin': 'ოპერატორი',
+  'usage.kind.integration': 'ჩატის სერვისი',
 };
 
 export const ru: Dict = {
@@ -288,5 +306,14 @@ export const ru: Dict = {
   'usage.row.filter': 'Показать только это',
   'usage.chart.hour': 'Токены в час',
   'usage.chart.day': 'Токены в день',
-  'usage.chart.calls': 'Вызовов: {calls} · с ошибкой: {failed}',
+  'usage.chart.calls': 'Вызовов: {calls} · с ошибкой: {failed}',  'usage.filter.ip': 'IP-адрес',
+  'usage.filter.ip.ph': 'напр. 203.0.113.7',
+  'usage.ip.filter': 'Показать только вызовы с этого адреса',
+  'usage.byip': 'По IP-адресам',
+  'usage.th.usedby': 'Кто пользовался',
+  'usage.kind.anonymous': 'Анонимный посетитель',
+  'usage.kind.user': 'Зарегистрированный пользователь',
+  'usage.kind.tenant': 'Организация',
+  'usage.kind.superadmin': 'Оператор',
+  'usage.kind.integration': 'Чат-сервис',
 };

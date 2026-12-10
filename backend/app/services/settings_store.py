@@ -213,6 +213,24 @@ ANON_DEFAULTS = {
     "max_analyses_per_day": 3,
     "max_audio_mb": 10,
     "max_tts_per_day": 10,
+    # Files a day through the audio converter. 60 was the built-in cap before the console had
+    # a field for it (limits._KIND), so the default changes nothing.
+    "max_conversions_per_day": 60,
+    # What ONE visitor (one address) may spend on AI in a day, whatever they do with it:
+    # tokens, and dollars at the price list's cost. 0 = no cap. The count limits above bound
+    # how many things a visitor may start; these bound what those things cost (2026-12-10).
+    "max_tokens_per_day": 0,
+    "max_usd_per_day": 0,
+    # What ALL visitors together may cost in a day. Past it the public app asks everyone to
+    # sign in until midnight UTC. 0 = no cap.
+    "max_usd_total_per_day": 0,
+    # What one visitor may turn into SPEECH (services/speech_limits.py), 0 = no limit:
+    # characters in one clip, the longest clip in seconds (estimated from the text before it
+    # is generated), and per address per day the characters and the minutes of audio.
+    "max_tts_chars": 0,
+    "max_tts_seconds": 0,
+    "max_tts_chars_per_day": 0,
+    "max_tts_minutes_per_day": 0,
     "features": {"analyze": True, "tts": True, "kb": False},
     # Days to keep an unregistered visitor's IP, audio and text before the worker purges it.
     # 0 disables the deadline (keep indefinitely) — a deliberate choice an operator has to

@@ -1,14 +1,16 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { confirmDialog, showModal } from '@/components/ui/Modal';
+import { Select } from '@/components/ui/Select';
 import { Tip } from '@/components/ui/Tip';
 import { toast } from '@/components/ui/Toast';
 import { copyText } from '@/lib/clipboard';
-import { dateTime } from '@/lib/format';
+import { EMPTY, count, dateTime } from '@/lib/format';
 import { useI18n } from '@/lib/useI18n';
 import { SessionExpired, adminGet, adminSend, errText } from './api';
-import type { AppUser } from './api';
-import { OVERRIDE_KEYS, parseOverrides } from './logic';
+import type { AppUser, UserLogin } from './api';
+import { DEFAULT_PERIOD, OVERRIDE_KEYS, PERIODS, parseOverrides, shortAgent, usd } from './logic';
 import styles from './console.module.css';
 import { CheckRow, Msg, type Note } from './parts';
 
@@ -20,7 +22,12 @@ import { CheckRow, Msg, type Note } from './parts';
    password out loud. That is why it is shown once, in a dialog that says so.
 
    The table carries the four facts a support call starts from: is the account on, when was it
-   made, when did they last get in, and what have they spent today. */
+   made, when did they last get in, and what have they spent today.
+
+   AND WHAT THE ACCOUNT COSTS, since 2026-12-10: its AI tokens and their dollar cost over a
+   period the operator picks, and where it signs in from (the address it was made from, the
+   last one it used, and the whole history behind "Sign-ins"). The server erases addresses
+   after 90 days, so an old account shows none: that is the retention rule, not a gap. */
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -59,6 +66,8 @@ export default function UsersTab() {
   /* ---- the accounts ---- */
   const [users, setUsers] = useState<AppUser[]>([]);
   const [q, setQ] = useState('');
+  const [days, setDays] = useState<string>(DEFAULT_PERIOD);
+  const [keepDays, setKeepDays] = useState(90);
   const [note, setNote] = useState<Note | null>(null);
 
   const applyTier = (d: RegisteredTier) => {
@@ -101,12 +110,13 @@ export default function UsersTab() {
     }
   };
 
-  const load = useCallback(async (needle: string) => {
+  const load = useCallback(async (needle: string, period: string) => {
     setNote(null);
     try {
-      const d = await adminGet<{ users?: AppUser[] }>(
-        `/admin/users?limit=200&q=${encodeURIComponent(needle)}`);
+      const d = await adminGet<{ users?: AppUser[]; keep_days?: number }>(
+        `/admin/users?limit=200&days=${period}&q=${encodeURIComponent(needle)}`);
       setUsers(Array.isArray(d?.users) ? d.users : []);
+      if (d?.keep_days) setKeepDays(d.keep_days);
     } catch (e) {
       if (e instanceof SessionExpired) return;
       setNote({ kind: 'err', text: t('toast.error') });
@@ -122,10 +132,10 @@ export default function UsersTab() {
   const first = useRef(true);
   const needle = q.trim();
   useEffect(() => {
-    if (first.current) { first.current = false; void loadRef.current(needle); return; }
-    const id = setTimeout(() => void loadRef.current(needle), 250);
+    if (first.current) { first.current = false; void loadRef.current(needle, days); return; }
+    const id = setTimeout(() => void loadRef.current(needle, days), 250);
     return () => clearTimeout(id);
-  }, [needle]);
+  }, [needle, days]);
 
   /** PUT one account. Returns the server's row, or the message that explains why not. */
   const putUser = useCallback(async (
@@ -134,7 +144,11 @@ export default function UsersTab() {
     setNote(null);
     try {
       const d = await adminSend<AppUser>('PUT', `/admin/users/${id}`, body);
-      if (d && d.id) setUsers(prev => prev.map(u => (String(u.id) === String(id) ? d : u)));
+      // The PUT's row carries zeros for `spend` (that route does not look spend up), so the
+      // list keeps its own: switching an account off must not make it look as if it cost nothing.
+      if (d && d.id) {
+        setUsers(prev => prev.map(u => (String(u.id) === String(id) ? { ...d, spend: u.spend } : u)));
+      }
       return { user: d };
     } catch (e) {
       if (e instanceof SessionExpired) throw e;
@@ -169,6 +183,10 @@ export default function UsersTab() {
     void showModal(close => (
       <LimitsBody user={u} tier={tier} t={t} put={putUser} close={close} />
     ));
+  };
+
+  const showLogins = (u: AppUser) => {
+    void showModal(close => <LoginsBody user={u} t={t} close={close} />, { maxWidth: '680px' });
   };
 
   const resetPassword = async (u: AppUser) => {
@@ -246,18 +264,26 @@ export default function UsersTab() {
           style={{ justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', rowGap: 8 }}
         >
           <h3 style={{ margin: 0 }}>{t('pb.users.heading')}</h3>
-          <div className="inline" style={{ gap: 8 }}>
+          <div className="inline" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <Select
+              value={days}
+              onChange={setDays}
+              options={PERIODS.map(p => ({ value: p, label: t(`vst.period.${p}`) }))}
+              ariaLabel={t('vst.period')}
+              style={{ minWidth: 150 }}
+            />
             <input
               value={q}
               onChange={e => setQ(e.target.value)}
               placeholder={t('pb.users.search')}
               aria-label={t('pb.users.search')}
-              style={{ width: 220 }}
+              style={{ width: 240 }}
             />
-            <button className="ghost" type="button" onClick={() => void load(needle)}>{t('btn.refresh')}</button>
+            <button className="ghost" type="button" onClick={() => void load(needle, days)}>{t('btn.refresh')}</button>
           </div>
         </div>
         <p className="hint">{t('pb.users.legend')}</p>
+        <p className="hint">{t('pb.users.spendhint', { days: keepDays })}</p>
 
         <div style={{ marginTop: 6 }}>
           {!users.length ? (
@@ -272,7 +298,11 @@ export default function UsersTab() {
                     <th>{t('th.active')}</th>
                     <th>{t('pb.th.created')}</th>
                     <th>{t('pb.th.lastlogin')}</th>
+                    <th>{t('pb.th.signupip')}</th>
+                    <th>{t('pb.th.lastip')}</th>
                     <th>{t('pb.th.today')}</th>
+                    <th style={NUM}>{t('pb.th.tokens')}</th>
+                    <th style={NUM}>{t('pb.th.cost')}</th>
                     <th />
                   </tr>
                 </thead>
@@ -282,6 +312,7 @@ export default function UsersTab() {
                     // A dot on the Limits button, so an account that already carries an
                     // override is visible without opening four dialogs to find it.
                     const overridden = Object.keys(u.limits || {}).length > 0;
+                    const spend = u.spend;
                     return (
                       <tr key={u.id}>
                         <td>{u.email}</td>
@@ -289,8 +320,17 @@ export default function UsersTab() {
                         <td><span className={`pill ${u.is_active ? 'on' : 'off'}`}>{u.is_active ? '●' : '○'}</span></td>
                         <td className="hint">{dateTime(u.created_at)}</td>
                         <td className="hint">{u.last_login_at ? dateTime(u.last_login_at) : t('pb.never')}</td>
+                        <td className="hint" style={{ whiteSpace: 'nowrap' }}>{u.signup_ip || EMPTY}</td>
+                        <td className="hint" style={{ whiteSpace: 'nowrap' }}>{u.last_login_ip || EMPTY}</td>
                         <td className="hint">
                           {(used.analyses ?? 0)} · {(used.tts ?? 0)} · {(used.conversions ?? 0)}
+                        </td>
+                        <td style={NUM}>{count(spend?.tokens)}</td>
+                        <td style={NUM}>
+                          {usd(spend?.cost_usd ?? 0)}
+                          {spend && spend.unpriced_calls > 0 ? (
+                            <span className="hint" title={t('vst.unpriced.cell', { n: count(spend.unpriced_calls) })}> *</span>
+                          ) : null}
                         </td>
                         <td className="inline">
                           <button className="ghost" type="button" onClick={() => toggleActive(u)}>
@@ -298,6 +338,9 @@ export default function UsersTab() {
                           </button>
                           <button className="ghost" type="button" onClick={() => editLimits(u)}>
                             {t('pb.act.limits')}{overridden ? ' ●' : ''}
+                          </button>
+                          <button className="ghost" type="button" onClick={() => showLogins(u)}>
+                            {t('pb.act.logins')}
                           </button>
                           <button className="ghost" type="button" onClick={() => resetPassword(u)}>
                             {t('pb.act.resetpw')}
@@ -315,6 +358,84 @@ export default function UsersTab() {
           )}
         </div>
         <Msg note={note} />
+      </div>
+    </>
+  );
+}
+
+const NUM: CSSProperties = { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
+
+/* ------------------------------------------------------------ sign-in history */
+
+/** One account's sign-up and sign-ins, newest first. Fetched when the dialog opens, not with
+    the list: it is one account's history, asked for by name. The browser is shown short
+    ("Chrome 131, Windows") with the full User-Agent as the cell's tooltip. */
+function LoginsBody({
+  user, t, close,
+}: {
+  user: AppUser;
+  t: Translate;
+  close: (v?: unknown) => void;
+}) {
+  const [rows, setRows] = useState<UserLogin[] | null>(null);
+  const [keep, setKeep] = useState(90);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    adminGet<{ logins?: UserLogin[]; keep_days?: number }>(`/admin/users/${user.id}/logins`)
+      .then(d => {
+        if (!live) return;
+        setRows(Array.isArray(d?.logins) ? d.logins : []);
+        if (d?.keep_days) setKeep(d.keep_days);
+      })
+      .catch(e => {
+        if (!live || e instanceof SessionExpired) return;
+        setRows([]);
+        setError(errText(e, t));
+      });
+    return () => { live = false; };
+    // Once per dialog: `t` changing must not fetch the history again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.id]);
+
+  return (
+    <>
+      <h3 style={{ marginTop: 0 }}>{t('pb.logins.title')}</h3>
+      <p className="hint" style={{ marginTop: -6 }}>{user.email}</p>
+      {rows === null ? (
+        <div className="empty" role="status"><span className="spinner" aria-hidden="true" /></div>
+      ) : error ? (
+        <div className="msg err">{error}</div>
+      ) : !rows.length ? (
+        <div className="empty">{t('pb.logins.none')}</div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>{t('pb.logins.th.at')}</th>
+                <th>{t('pb.logins.th.kind')}</th>
+                <th>{t('pb.logins.th.ip')}</th>
+                <th>{t('pb.logins.th.browser')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={`${r.at}-${i}`}>
+                  <td className="hint" style={{ whiteSpace: 'nowrap' }}>{dateTime(r.at)}</td>
+                  <td>{t(r.kind === 'signup' ? 'pb.logins.signup' : 'pb.logins.login')}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{r.ip || EMPTY}</td>
+                  <td className="hint" title={r.user_agent || undefined}>{shortAgent(r.user_agent) || EMPTY}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="hint">{t('pb.logins.note', { days: keep })}</p>
+      <div className="actions">
+        <button className="primary" type="button" onClick={() => close(true)}>{t('pb.close')}</button>
       </div>
     </>
   );

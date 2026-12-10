@@ -20,7 +20,7 @@ TOP_USERS = 100
 # Everything the filter bar narrows by. The facets drop all of them and keep only the range:
 # a dropdown that offered only the value already chosen could never be changed back.
 _NON_RANGE = ("client_id", "group", "feature", "capability", "provider", "model", "actor",
-              "status")
+              "ip", "status")
 
 
 def bucket_of(start: datetime, end: datetime) -> str:
@@ -105,6 +105,18 @@ async def overview(f: usage.UsageFilter) -> dict:
              WHERE {where}
              GROUP BY 1, 2, 3 ORDER BY total_tokens DESC LIMIT {TOP_USERS}""", *args)
 
+        # By the caller's address (2026-12-10). Calls with none (worker-driven, or older than
+        # the 90 days an address is kept) are left out; `kinds` says who used the address:
+        # anonymous visitors, registered accounts, workspaces.
+        by_ip = await conn.fetch(f"""
+            SELECT u.client_ip AS ip,
+                   array_agg(DISTINCT split_part(COALESCE(u.actor, 'unattributed'), ':', 1))
+                       AS kinds,
+                   MAX(u.created_at) AS last_seen, {totals}
+              FROM {usage.PRICED} u
+             WHERE {where} AND u.client_ip IS NOT NULL
+             GROUP BY u.client_ip ORDER BY total_tokens DESC LIMIT {TOP_USERS}""", *args)
+
         # Bucketed in UTC whatever the session time zone: the range the page sent is UTC days,
         # and a bucket that started at local midnight would straddle two of them.
         series = await conn.fetch(f"""
@@ -159,6 +171,7 @@ async def overview(f: usage.UsageFilter) -> dict:
         "by_provider": [_flat(r) for r in by_provider],
         "by_model": [_flat(r) for r in by_model],
         "by_user": [_flat(r) for r in by_user],
+        "by_ip": [_flat(r) for r in by_ip],
         "series": [usage.record(r) for r in series],
         "facets": {
             "tenants": [usage.record(r) for r in tenants],
@@ -220,7 +233,7 @@ def call_columns() -> str:
         {usage.provider_sql()} AS provider, u.model,
         u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_creation_tokens,
         {usage.tokens_sql()} AS total_tokens,
-        u.audio_seconds, u.characters, u.latency_ms, u.ok, u.byo, u.actor,
+        u.audio_seconds, u.characters, u.latency_ms, u.ok, u.byo, u.actor, u.client_ip,
         u.job_id, j.filename,
         u.conversation_id, cv.external_ref AS conversation_ref, cv.channel,
         u.turn_id, t.role AS turn_role, left(t.content, 160) AS turn_preview,
@@ -236,7 +249,8 @@ async def calls(f: usage.UsageFilter, *, sort: str | None, dir_: str | None, lim
         args.append(like_pattern(f.q))
         p = f"${len(args)}"
         where += (f" AND (j.filename ILIKE {p} ESCAPE '\\' OR cv.external_ref ILIKE {p} ESCAPE '\\'"
-                  f" OR t.content ILIKE {p} ESCAPE '\\' OR u.actor ILIKE {p} ESCAPE '\\')")
+                  f" OR t.content ILIKE {p} ESCAPE '\\' OR u.actor ILIKE {p} ESCAPE '\\'"
+                  f" OR u.client_ip ILIKE {p} ESCAPE '\\')")
     # Without a search nothing in the WHERE touches a join, and joins on primary keys cannot
     # change the count, so the count skips them.
     count_from = _CALL_FROM if f.q else "FROM llm_usage u"

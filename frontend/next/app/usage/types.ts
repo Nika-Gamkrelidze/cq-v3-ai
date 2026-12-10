@@ -69,6 +69,8 @@ export interface CallRow {
   ok: boolean;
   byo: boolean;
   actor: string | null;
+  /** The address the request came from; null for background work and after 90 days. */
+  client_ip: string | null;
   job_id: string | null;
   filename: string | null;
   conversation_id: string | null;
@@ -124,6 +126,8 @@ export interface Overview {
   by_provider: (Totals & { provider: string })[];
   by_model: (Totals & { provider: string; model: string; capability: string })[];
   by_user: (Totals & { actor: string; client_id: string | null; name: string })[];
+  /** Per caller address. `kinds` = who used it: anonymous | user | tenant | superadmin | integration. */
+  by_ip: (Totals & { ip: string; kinds: string[]; last_seen: string })[];
   series: ({ t: string; total_tokens: number; input_tokens: number; output_tokens: number; calls: number; failed: number } & Money)[];
   facets: Facets;
 }
@@ -217,11 +221,13 @@ export interface Filters {
   model: string;
   capability: string;
   status: '' | 'ok' | 'failed';
+  /** One caller address, exact. Typed in the filter bar, or arrived as /usage?ip=… */
+  ip: string;
 }
 
 export const EMPTY_FILTERS: Filters = {
   window: '30d', from: '', to: '', client_id: '', group: '', provider: '', model: '',
-  capability: '', status: '',
+  capability: '', status: '', ip: '',
 };
 
 export type T = (key: string, vars?: Record<string, string | number>) => string;

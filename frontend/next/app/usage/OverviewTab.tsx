@@ -4,7 +4,9 @@ import type { JSX, KeyboardEvent, ReactNode } from 'react';
 import { LineChart, type ChartPoint, type ChartSeries } from '@/components/ui/LineChart';
 import { loadOverview } from './Filters';
 import { LoadError } from './listKit';
-import { cached, duration, fmt, markupOf, nextSort, providerModel, sortRows, usageQuery, usd, when } from './logic';
+import {
+  cached, duration, fmt, kindLabel, markupOf, nextSort, providerModel, sortRows, usageQuery, usd, when,
+} from './logic';
 import { MoneySum, SortTh, Stat, groupLabel } from './parts';
 import type { Overview, SortState, T, TabProps, Totals } from './types';
 
@@ -269,6 +271,21 @@ export default function OverviewTab({ filters, onFilter, onPrices, t }: TabProps
           value: r => (r.client_id ? r.name : t('usage.noworkspace')) }]}
         t={t}
       />
+      {/* Who spent from which address. A call with no address (background work, or older
+          than the 90 days an address is kept) is in the totals above and not in this table. */}
+      {(data.by_ip ?? []).length ? (
+        <AggTable
+          title={t('usage.byip')}
+          rows={data.by_ip}
+          rowKey={r => r.ip}
+          name={{ label: t('usage.filter.ip'), value: r => r.ip,
+            render: r => <span style={{ overflowWrap: 'anywhere' }}>{r.ip}</span> }}
+          extra={[{ key: 'kinds', label: t('usage.th.usedby'),
+            value: r => r.kinds.map(k => kindLabel(t, k)).join(', ') }]}
+          onRow={r => (r.ip !== filters.ip ? () => onFilter({ ip: r.ip }) : null)}
+          t={t}
+        />
+      ) : null}
     </>
   );
 }
