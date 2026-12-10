@@ -743,6 +743,23 @@ async def test_anthropic_api_error_is_an_llm_error_and_a_failed_row(monkeypatch)
     assert recorded[0]["ok"] is False and recorded[0]["provider"] == "anthropic"
 
 
+async def test_anthropic_refusal_is_reported_in_the_providers_own_words(monkeypatch):
+    """The SDK prints the body as a dict ("Error code: 400 - {'type': 'error', ...}"). Every
+    screen showed that, and the one sentence that says what to do was inside it."""
+    import httpx
+    _pin_resolver(monkeypatch, _resolved("anthropic"))
+    _records(monkeypatch)
+    body = {"type": "error", "error": {"type": "invalid_request_error", "message":
+            "Your credit balance is too low to access the Anthropic API."}}
+    resp = httpx.Response(400, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+    _fake_anthropic(monkeypatch, error=anthropic.BadRequestError(
+        f"Error code: 400 - {body}", response=resp, body=body))
+    with pytest.raises(llm.LLMError) as exc:
+        await _call()
+    assert str(exc.value) == ("Your credit balance is too low to access the Anthropic API. "
+                              "(Anthropic, HTTP 400)")
+
+
 async def test_anthropic_stream_text(monkeypatch):
     _pin_resolver(monkeypatch, _resolved("anthropic"))
     recorded = _records(monkeypatch)

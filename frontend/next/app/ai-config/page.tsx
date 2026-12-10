@@ -134,7 +134,7 @@ export default function AiConfigPage() {
         <main className="narrow">
           <div className="card">
             <p className="lead">{t('aicfg.adminonly')}</p>
-            <div className="actions"><a className="ghost" href="/tenant.html">{t('nav.signin')}</a></div>
+            <div className="actions"><a className="ghost" href="/workspace">{t('nav.signin')}</a></div>
           </div>
         </main>
       </Shell>

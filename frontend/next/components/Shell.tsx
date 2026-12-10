@@ -3,8 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Header from '@/components/Header';
 import { DICT, LANGS, type Lang } from '@/lib/i18n';
 import {
-  ancestorsOf, buildNav, featuresFor, hiddenAfter, hiddenOn, hiddenStore, hrefOf, isUnder, pageOf,
-  searchNav, sessionSig, settleSteps, trailOf, urlSteps, withoutNodes,
+  CONTEXTS, ancestorsOf, buildNav, contextFor, featuresFor, hiddenAfter, hiddenOn, hiddenStore, hrefOf,
+  isUnder, pageOf, searchNav, sessionSig, settleSteps, trailOf, urlSteps, withoutNodes,
   type FeatureRow, type HiddenStore, type NavNode, type Who,
 } from '@/lib/nav';
 import { NAV_FEATURES } from '@/lib/navFeatures';
@@ -19,7 +19,13 @@ import s from './Shell.module.css';
    The top bar ran out of room (nine pages for an operator, wrapping to two rows on a tablet)
    and under it each page grew its own strip of tabs, and under the knowledge base's tab a
    third strip of sections. Three rows of pills answered "where am I" three different ways.
-   Now there is one tree, on the left, for all three levels, and a search box over it.
+   Now there is one list on the left, and a search box over it.
+
+   WHAT THE LIST IS. Groups of screens, and nothing deeper: a group's name is a heading, each
+   row under it is a screen. A session with two sides to it (the operator: the platform, and
+   the workspace being worked in) sees one side at a time and a switch between them, so the
+   list is about twenty rows where it used to be forty-five. The switch follows the screen;
+   flipping it by hand only changes what is listed, until the next move.
 
    WHO GETS WHICH FRAME. A visitor with no session keeps the top bar (`Header`): three links
    do not need a sidebar, and the public page should stay a page, not an application. Anyone
@@ -88,7 +94,8 @@ interface ShellProps {
   children: React.ReactNode;
 }
 
-const OPEN_KEY = 'cq_nav_open';       // the groups a person opened by hand, kept across pages
+const SHUT_KEY = 'cq_nav_shut';       // the groups a person closed by hand, kept across pages
+const CTX_KEY = 'cq_nav_ctx';         // the side (platform / workspace) last looked at
 const FOLD_KEY = 'cq_side';           // '0' = the sidebar is folded away on a wide screen
 const SCROLL_KEY = 'cq_nav_scroll';   // the tree's scroll position, kept across page loads
 const HIDE_KEY = 'cq_nav_hide';       // rows the pages took out for this session (lib/nav.ts)
@@ -216,6 +223,36 @@ function reveal(found: Found, root: HTMLElement | null): void {
   }, 2200);
 }
 
+/* ---------------- the groups' icons ---------------- */
+
+/* One small line drawing per group, in the text colour. Rows carry none: twenty pictures in a
+   column are twenty things to look at, and the emoji they replaced were drawn differently by
+   every system. A group is found by its picture and its name; a row by its name. */
+const ICONS: Record<string, React.ReactNode> = {
+  people: <><circle cx="6" cy="5.5" r="2.3" /><path d="M1.8 13c.4-2.4 2-3.7 4.2-3.7s3.8 1.3 4.2 3.7M10.6 3.5a2.2 2.2 0 0 1 0 4.2M12.2 9.7c1.2.6 1.9 1.7 2.1 3.3" /></>,
+  chart: <path d="M2.5 13.5h11M4.5 11V7.5M8 11V3.5M11.5 11V6" />,
+  pulse: <path d="M1.5 8.5h3l1.6-4.5 3 8 1.7-3.5h3.7" />,
+  spark: <path d="M8 2.2 9.5 6.5 13.8 8 9.5 9.5 8 13.8 6.5 9.5 2.2 8l4.3-1.5z" />,
+  chat: <path d="M2.5 3.5h11V11H7.5l-3 2.5V11h-2z" />,
+  stack: <path d="M8 2.5 14 5.5 8 8.5 2 5.5zM2.5 8.6 8 11.3l5.5-2.7M2.5 11.2 8 13.9l5.5-2.7" />,
+  calls: <path d="M3.3 2.6h2.2l1 2.7-1.4 1a7 7 0 0 0 3.6 3.6l1-1.4 2.7 1v2.2c0 .6-.5 1-1.1 1A9.4 9.4 0 0 1 2.3 3.7c0-.6.4-1.1 1-1.1z" />,
+  book: <path d="M3 2.8h7.5a2 2 0 0 1 2 2v8.4H5a2 2 0 0 1-2-2zM3 11.2a2 2 0 0 1 2-2h7.5" />,
+  sliders: <><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" /><circle cx="10" cy="4.5" r="1.5" /><circle cx="6" cy="11.5" r="1.5" /></>,
+  user: <><circle cx="8" cy="5.5" r="2.6" /><path d="M3 13.5c.5-2.6 2.4-4 5-4s4.5 1.4 5 4" /></>,
+  tool: <path d="M10.2 2.6a3.2 3.2 0 0 0-3.4 4.3l-4.2 4.2a1.6 1.6 0 1 0 2.3 2.3l4.2-4.2a3.2 3.2 0 0 0 4.3-3.4l-2 2-1.9-.5-.5-1.9z" />,
+};
+
+function GroupIcon({ name }: { name?: string }) {
+  const drawing = name ? ICONS[name] : null;
+  if (!drawing) return null;
+  return (
+    <svg className={s.grpIco} viewBox="0 0 16 16" width="15" height="15" aria-hidden
+      fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      {drawing}
+    </svg>
+  );
+}
+
 export default function Shell({
   tag, page, active = '', onNavigate, hide, context, children,
 }: ShellProps) {
@@ -232,11 +269,16 @@ export default function Shell({
       session once, when it mounts, so it is given a new key to start again. */
   const [epoch, setEpoch] = useState(0);
   const [drawer, setDrawer] = useState(false);
-  /** Groups opened by hand that the current screen is NOT inside. Kept across pages. */
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  /** What a person said about a group the current screen is NOT inside: true = closed by
+      hand, false = opened by hand. Nothing said: the group's own start (`folded`, lib/nav.ts).
+      Kept across pages. */
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
   /** Groups closed by hand that the current screen IS inside. Forgotten on the next move, so
       a group never hides the row a person has just navigated to. */
   const [shut, setShut] = useState<Record<string, boolean>>({});
+  /** The side picked with the switch, until the next move; and the side last looked at. */
+  const [ctxPick, setCtxPick] = useState<string | null>(null);
+  const [ctxKept, setCtxKept] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const [mac, setMac] = useState(false);
@@ -275,6 +317,8 @@ export default function Shell({
       try { sessionStorage.removeItem(HIDE_KEY); } catch { /* private mode */ }
     }
     setStore(known);
+    // Read with the session, before the paint: the side to list on a screen that is in neither.
+    try { setCtxKept(localStorage.getItem(CTX_KEY)); } catch { /* blocked storage: the platform first */ }
     setSes({ who: { admin: !!now.admin, tenant: !!now.tenant, user: !!now.user }, sig });
     if (!side) { setDrawer(false); setQ(''); }
   }, []);
@@ -291,9 +335,9 @@ export default function Shell({
   useEffect(() => {
     setMac(/Mac|iPhone|iPad/.test(navigator.platform || ''));
     try {
-      const stored = JSON.parse(localStorage.getItem(OPEN_KEY) || '{}');
-      if (stored && typeof stored === 'object') setOpen(stored as Record<string, boolean>);
-    } catch { /* blocked or mangled storage: every group starts closed */ }
+      const stored = JSON.parse(localStorage.getItem(SHUT_KEY) || '{}');
+      if (stored && typeof stored === 'object') setClosed(stored as Record<string, boolean>);
+    } catch { /* blocked or mangled storage: every group starts open */ }
   }, []);
 
   const signedIn = !!who && (who.admin || who.tenant || who.user);
@@ -322,17 +366,40 @@ export default function Shell({
   );
 
   const above = useMemo(() => ancestorsOf(sections, active), [sections, active]);
-  useEffect(() => { setShut({}); }, [active]);
+  useEffect(() => { setShut({}); setCtxPick(null); }, [active]);
 
-  const isOpen = (id: string) => (above.includes(id) ? !shut[id] : !!open[id]);
-  const flip = (id: string) => {
+  /* A group starts open or folded as the map says, stays the way a person left it, and the
+     one the current screen is in opens again on arrival. */
+  const isOpen = (node: NavNode) => {
+    if (above.includes(node.id)) return !shut[node.id];
+    const said = closed[node.id];
+    return said === undefined ? !node.folded : !said;
+  };
+  const flip = (node: NavNode) => {
+    const id = node.id;
     if (above.includes(id)) { setShut(prev => ({ ...prev, [id]: !prev[id] })); return; }
-    setOpen(prev => {
-      const next = { ...prev, [id]: !prev[id] };
-      try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)); } catch { /* private mode */ }
+    const closing = isOpen(node);
+    setClosed(prev => {
+      const next = { ...prev, [id]: closing };
+      try { localStorage.setItem(SHUT_KEY, JSON.stringify(next)); } catch { /* private mode */ }
       return next;
     });
   };
+
+  /* Which side is listed (lib/nav.ts `contextFor`); null for a session with one side. */
+  const ctx = useMemo(
+    () => contextFor(sections, active, ctxPick, ctxKept),
+    [sections, active, ctxPick, ctxKept],
+  );
+  useEffect(() => {
+    if (!ctx || ctx === ctxKept) return;
+    try { localStorage.setItem(CTX_KEY, ctx); } catch { /* private mode: it holds for this page */ }
+    setCtxKept(ctx);
+  }, [ctx, ctxKept]);
+  const listed = useMemo(
+    () => (ctx ? sections.filter(sec => sec.id === ctx || !(CONTEXTS as readonly string[]).includes(sec.id)) : sections),
+    [sections, ctx],
+  );
 
   /* ---------------- the address bar follows the screen ---------------- */
 
@@ -611,48 +678,51 @@ export default function Shell({
 
   /* ---------------- render ---------------- */
 
-  const crumbs = useMemo(() => trailOf(sections, active), [sections, active]);
+  /* The trail above the page: the group, then the screen. The side is not repeated: the
+     switch (or, for everybody else, the only list there is) already says it. */
+  const crumbs = useMemo(() => trailOf(sections, active).slice(1), [sections, active]);
   const searching = !!q.trim();
 
   const row = (node: NavNode) => {
-    const kids = node.children && node.children.length ? node.children : null;
-    const exact = node.id === active;
-    const onPath = !exact && above.includes(node.id);
-    const shown = !!kids && isOpen(node.id);
-    // A closed group that holds the current screen stands in for it: the mark must not vanish.
-    const here = exact || (onPath && !shown);
+    // A screen with no row of its own (a document's chunks) lights the row it sits under.
+    const here = node.id === active || above.includes(node.id);
     return (
       <li key={node.id}>
-        <div className={`${s.row}${here ? ` ${s.here}` : ''}${onPath ? ` ${s.onPath}` : ''}`}>
-          <a
-            href={hrefOf(node.id)}
-            className={s.link}
-            aria-current={exact ? 'page' : undefined}
-            onClick={e => {
-              // Going to a group's page also opens the group: its tabs are why one goes there.
-              if (kids && !shown && !e.ctrlKey && !e.metaKey && !e.shiftKey) flip(node.id);
-              go(node.id, e);
-            }}
-          >
-            {node.icon ? <span className={s.ico} aria-hidden>{node.icon}</span> : null}
-            <span className={s.text}>{t(node.label)}</span>
-          </a>
-          {kids ? (
-            <button
-              type="button"
-              className={`${s.twist}${shown ? ` ${s.twistOpen}` : ''}`}
-              aria-expanded={shown}
-              aria-label={t(shown ? 'nav.group.close' : 'nav.group.open', { name: t(node.label) })}
-              onClick={() => flip(node.id)}
-            >
-              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
-                <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          ) : null}
-        </div>
-        {shown ? <ul className={s.kids}>{kids!.map(row)}</ul> : null}
+        <a
+          href={hrefOf(node.id)}
+          className={`${s.row}${here ? ` ${s.here}` : ''}`}
+          aria-current={here ? 'page' : undefined}
+          onClick={e => go(node.id, e)}
+        >
+          <span className={s.text}>{t(node.label)}</span>
+        </a>
       </li>
+    );
+  };
+
+  const group = (node: NavNode) => {
+    const rows = (node.children || []).filter(x => !x.hidden);
+    if (!rows.length) return null;
+    const shown = isOpen(node);
+    // A closed group that holds the current screen stands in for it: the mark must not vanish.
+    const holds = above.includes(node.id) && !shown;
+    return (
+      <div key={node.id} className={s.grp}>
+        <button
+          type="button"
+          className={`${s.grpName}${holds ? ` ${s.grpHere}` : ''}`}
+          aria-expanded={shown}
+          title={t(shown ? 'nav.group.close' : 'nav.group.open', { name: t(node.label) })}
+          onClick={() => flip(node)}
+        >
+          <GroupIcon name={node.icon} />
+          <span className={s.text}>{t(node.label)}</span>
+          <svg className={`${s.chev}${shown ? ` ${s.chevOpen}` : ''}`} viewBox="0 0 16 16" width="11" height="11" aria-hidden>
+            <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        {shown ? <ul>{rows.map(row)}</ul> : null}
+      </div>
     );
   };
 
@@ -717,6 +787,19 @@ export default function Shell({
             {q ? null : <kbd className={s.kbd} aria-hidden>{mac ? '⌘K' : 'Ctrl K'}</kbd>}
           </div>
 
+          {/* Two sides, one at a time. Picking one changes what is listed and nothing else. */}
+          {ctx && !searching ? (
+            <div className={s.ctx} role="group" aria-label={t('nav.ctx')}>
+              {sections.filter(sec => (CONTEXTS as readonly string[]).includes(sec.id)).map(sec => (
+                <button key={sec.id} type="button" aria-pressed={sec.id === ctx}
+                  className={`${s.ctxBtn}${sec.id === ctx ? ` ${s.ctxOn}` : ''}`}
+                  onClick={() => setCtxPick(sec.id)}>
+                  {t(sec.label)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           <nav id="side-tree" className={s.tree} ref={treeRef} onScroll={onTreeScroll}>
             {searching ? (
               hits.length ? (
@@ -741,12 +824,7 @@ export default function Shell({
                   ))}
                 </ul>
               ) : <p className={s.none} role="status">{t('nav.search.none', { q: q.trim() })}</p>
-            ) : sections.map(sec => (
-              <div key={sec.id} className={s.sec}>
-                <div className={s.secName}>{t(sec.label)}</div>
-                <ul>{sec.nodes.map(row)}</ul>
-              </div>
-            ))}
+            ) : listed.map(sec => sec.nodes.map(group))}
           </nav>
 
           <div className={s.foot}>

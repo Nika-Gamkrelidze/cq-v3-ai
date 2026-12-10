@@ -39,10 +39,7 @@ const CAP_ICON: Record<string, string> = { ok: '✅', warn: '⚠️', fail: '❌
 interface Probe { level?: string; ok?: boolean; detail?: string; code?: string; scope?: string }
 type TestResult = Record<string, unknown> & { order?: string[] };
 
-export default function IntegrationsTab({ onOpenAi }: {
-  /** Switch the console to the AI providers tab — the pointer's button. */
-  onOpenAi: () => void;
-}) {
+export default function IntegrationsTab() {
   const { t } = useI18n();
   const [instructions, setInstructions] = useState('');
   const [note, setNote] = useState<Note | null>(null);
@@ -98,17 +95,6 @@ export default function IntegrationsTab({ onOpenAi }: {
 
   return (
     <>
-      {/* Where the keys went. A short card rather than nothing: an operator who opens this tab
-          looking for the Anthropic key box, as they have for a year, must not conclude it was
-          lost. */}
-      <div className="card">
-        <h3>{t('adm.intkeys')}</h3>
-        <p className="hint">{t('adm.ai.pointer')}</p>
-        <div className="actions">
-          <button className="ghost" type="button" onClick={onOpenAi}>{t('adm.ai.open')}</button>
-        </div>
-      </div>
-
       {/* Saved by its own route: `stt_model` on a connection names WHICH speech-to-text model
           runs, this names what that model is given to work with. */}
       <TranscriptionCard />

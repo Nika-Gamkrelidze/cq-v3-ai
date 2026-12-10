@@ -407,6 +407,26 @@ async def test_one_failed_reading_does_not_sink_the_other(brain, monkeypatch):
     assert r["status"] == "found" and r["prices"]["input_per_mtok"]["value"] == 5.0
 
 
+async def test_a_page_the_ai_could_not_read_says_why(brain, monkeypatch):
+    """"(LLMError)" is a class name. An empty credit balance, a wrong key and a retired model
+    all read the same on the screen, and the operator had no way to tell which."""
+    async def ask(provider, url, lines, models):
+        raise pl.llm.LLMError("Your credit balance is too low to access the Anthropic API. "
+                              "(Anthropic, HTTP 400)")
+    monkeypatch.setattr(pl, "_ask", ask)
+    r = (await pl.lookup(ITEMS[:1]))["results"][0]
+    assert r["status"] == "error" and r["prices"] == {}
+    assert r["error"] == ("The AI could not read the page: Your credit balance is too low to "
+                          "access the Anthropic API. (Anthropic, HTTP 400)")
+
+
+def test_a_long_or_multi_line_reason_is_one_short_line():
+    assert pl._why(pl.llm.LLMError("first\n  second\tthird")) == "first second third"
+    long = pl._why(pl.llm.LLMError("x" * 1000))
+    assert len(long) == pl.MAX_REASON_CHARS + 1 and long.endswith("…")
+    assert pl._why(pl.llm.LLMError("")) == "LLMError."
+
+
 # ---------------------------------------------------------------------------
 # The endpoint (database)
 # ---------------------------------------------------------------------------

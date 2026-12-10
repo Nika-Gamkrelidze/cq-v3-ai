@@ -207,29 +207,69 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   `frontend/next/components/ui/*`, dictionaries in `lib/i18n/`). Pages: `/` (public
   TTS + analyze), `/workspace` (portal **and** operator console), `/console` (superadmin),
   `/ai-config` (AI setup), `/usage`, `/editor` (audio editor), `/account`, `/copilot`.
-- **Navigation: a left sidebar with search, for everyone signed in** (2026-12-10; `lib/nav.ts`
-  the map, `components/Shell.tsx` + `Shell.module.css` the frame, `lib/useHashNav.ts`, search
-  words in `lib/i18n/navWords.ts`, named features in `lib/navFeatures.ts`). The top bar could
-  not hold the operator's links, and the workspace page stacked three rows under it (page
-  links, 11 workspace tabs, 9 KB sections). Every page now renders inside `<Shell>`. A visitor
-  with no session keeps the top bar (`Header`) and the public page's own tab strip. Any session
-  (operator, workspace user, registered account) gets the sidebar: page, tab and section as ONE
-  tree, and a bar above the page with the trail ("AI Services > Knowledge Base > Import") and,
-  for the operator, the workspace picker. The tab strips of workspace, KB, console, usage, NOC
-  and account are gone; the pages still own their state and their panels stay mounted. Pinned
-  from 900 px wide (an iPad in landscape shows it), a drawer with a menu button below that; it
-  folds away and the choice is remembered (`localStorage cq_side`). **Search** (the box at the
-  top, Ctrl/Cmd+K, arrows + Enter) finds screens and named features inside them ("kill
-  switch", "greeting", "markup", "PDF"), in all three languages whatever language is on
-  screen; picking a feature opens its screen and scrolls to it. Rules that must not regress:
-  - **`lib/nav.ts` is the only list of screens.** A node's id is its address
-    (`workspace/kb/import` is `/workspace#kb/import`). A new tab or section needs a node there
-    and a `navk.<id>` line of search words in en/ka/ru. `lib/__tests__/nav.test.mts` reads the
-    pages' own `TABS` / `KB_SECTIONS` lists as text and fails when one side has a screen the
-    other lacks, so keep those entries one per line in the `{ key: '...', label: '...' }` shape
-    (a `page.tsx` cannot export them: Next refuses extra exports from a page). `/copilot` (a
-    test harness that needs a pasted key) and `/embed/report` (a page inside another site's
-    iframe) are deliberately not in the tree.
+- **Navigation: a left sidebar with search, grouped by what a screen is FOR** (2026-12-10,
+  rebuilt the same day; `lib/nav.ts` the map, `components/Shell.tsx` + `Shell.module.css` the
+  frame, `lib/useHashNav.ts`, search words in `lib/i18n/navWords.ts`, named features in
+  `lib/navFeatures.ts`). Every page renders inside `<Shell>`. A visitor with no session keeps
+  the top bar (`Header`). Any session (operator, workspace user, registered account) gets the
+  sidebar and a bar above the page with the trail ("Knowledge Base > Import") and, for the
+  operator, the workspace picker. The first sidebar mirrored the page FILES and gave the
+  operator 45 rows on three levels, with one subject on several screens; the owner called it
+  bad in looks, logic and architecture, and three audits of every screen's purpose agreed. The
+  map is now three steps and never more: **side > group > screen**.
+  - **Two sides, one at a time, for the operator**: *Platform* and *Workspace*, a two-button
+    switch under the search box (`CONTEXTS`, `contextFor`). The switch follows the screen on
+    show; a flip by hand lasts until the next move; on a screen of neither side (the editor)
+    the last side is kept (`localStorage cq_nav_ctx`). A workspace user and a registered
+    account have one side and no switch.
+  - **Groups are headings, by purpose** (`g(...)`, id `g:<name>`, one line icon each, no icon
+    and no emoji on a row): Platform = *Customers* (Tenants, Users, Visitors & limits),
+    *AI usage* (the five `/usage` views), *Monitoring* (Live status, Server load, Status
+    history), *AI* (AI providers, AI per workspace), *Chat bot* (Default bot, Bot control),
+    *Defaults* (Default rubric, Default CRM form, Analysis & storage). Workspace = *Calls*
+    (Analyse a call, Bulk analysis, History), *Knowledge base* (Documents, Import, Test
+    search, Review queue, Ask the KB, Maintenance), *Settings* (Rubric, CRM forms, Sentiment,
+    Transcription, Bot, and the operator's AI providers). A group is not a place: no address,
+    never a search result. *AI*, *Chat bot* and *Defaults* start folded (`folded`): they are
+    set up once, and the whole list then fits a laptop screen. A group a person opened or
+    closed stays that way (`localStorage cq_nav_shut`), and the one the screen on show is in
+    opens on arrival.
+  - **A screen's group is not its page.** The review queue is a tab of `/workspace` and a row
+    of *Knowledge base*; *AI providers* (`/console#ai`) sits beside *AI per workspace*
+    (`/ai-config`). Which file draws a screen is the address's business only.
+  - **Screens that were doubles are one screen** (`MOVED` in `lib/nav.ts`, old address → new,
+    still opened by every old link, `?tab=` and bookmark): the console's *Server health* is
+    *Monitoring > Server load* (`/noc#trends`, the same `app/console/HealthTab.tsx`); *Voices*
+    and *Embeddings* are cards of *AI providers*; *Integrations* (transcription defaults,
+    analysis instructions) and *Storage* are *Analysis & storage* (`/console#analysis`); the
+    KB's *Overview* is the cards above *Documents*; *Duplicates* and *Activity* are cards of
+    *Maintenance*. The console went from 13 screens to 9 and the KB from 9 to 6. Names on
+    screen that changed: *Anonymous limits* is *Visitors & limits*, *AI setup* is *AI per
+    workspace*, NOC's *Live* / *History* are *Live status* / *Status history*. Older notes in
+    this file use the old names.
+  - **A screen with no row** (`hidden: true`): it has an address, a trail and a place in the
+    search, and lights the row it sits under. KB *Chunks* (opened from a document) under
+    *Documents*; the public page's four tabs under *Public app*, which is ONE row because a
+    signed-in person goes there to see what visitors see. The public page therefore keeps its
+    own tab strip in both frames.
+  Pinned from 900 px wide (an iPad in landscape shows it), a drawer with a menu button below
+  that; it folds away and the choice is remembered (`localStorage cq_side`). **Search** (the
+  box at the top, Ctrl/Cmd+K, arrows + Enter) finds screens and named features inside them
+  ("kill switch", "greeting", "markup", "PDF"), in all three languages whatever language is on
+  screen; picking a feature opens its screen and scrolls to it. A screen that was folded into
+  another is found by its old name ("duplicates", "voices", "storage", "health"). Rules that
+  must not regress:
+  - **`lib/nav.ts` is the only list of screens.** A screen's id is its address
+    (`workspace/kb/import` is `/workspace#kb/import`). A new tab or section needs a node there,
+    in the group it belongs to by purpose, and a `navk.<id>` line of search words in en/ka/ru.
+    `lib/__tests__/nav.test.mts` reads the pages' own `TABS` / `KB_SECTIONS` / `MODES` lists as
+    text and fails when one side has a screen the other lacks, so keep those entries one per
+    line in the `{ key: '...', label: '...' }` shape (a `page.tsx` cannot export them: Next
+    refuses extra exports from a page). The same file pins the SHAPE: a section holds groups,
+    a group holds screens, nothing deeper; at most six groups a side and six rows a group; at
+    most 22 rows on show for an operator. A screen that is removed or merged gets a `MOVED`
+    line, never a dead link. `/copilot` (a test harness that needs a pasted key) and
+    `/embed/report` (a page inside another site's iframe) are deliberately not in the tree.
   - **Who sees what is `buildNav(who)`**, from the three session keys, the way the pages decide
     it: a workspace token wins over the admin token for the workspace section and never lists
     *AI providers*; the platform pages need the admin token. The sidebar hides links and
@@ -256,8 +296,8 @@ One principal resolver produces `superadmin | tenant | anonymous`:
     not an error.
   - **No flash of the wrong frame:** an inline script in `app/layout.tsx` stamps
     `html[data-nav]` (`side` | `top`) and `data-side` before the first paint; `<html>` carries
-    `suppressHydrationWarning` for exactly that. `globals.css` hides `.app-header` and
-    `.page-tabs` under `data-nav="side"`. After that the frame follows the session by itself:
+    `suppressHydrationWarning` for exactly that. `globals.css` hides `.app-header` under
+    `data-nav="side"`. After that the frame follows the session by itself:
     sign-in, sign-out and an expired token call `sessionChanged()` (`lib/session.ts`) and
     `Shell` reads the three keys again. No page remounts `Shell` with a `key`.
   - **The drawer** (below 900 px) makes the page behind it `inert`, locks its scroll with
@@ -501,7 +541,8 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   auto-applies at any confidence**, and curation is **never reachable with an integration
   credential** (`_deny_integration`) — the chat service can feed it, not review it.
 - **Server health (superadmin)** (`services/health_metrics.py`, `routers/admin.py` under
-  `/admin/health/*`, console tab `health` → `app/console/HealthTab.tsx`, tables
+  `/admin/health/*`, screen *Monitoring > Server load* at `/noc#trends`, drawn by
+  `app/console/HealthTab.tsx` (a console tab until 2026-12-10), tables
   `system_metrics` / `tenant_load` in `db/health.sql`): KPIs (CPU, load, memory, swap, disk,
   network and disk throughput, api RSS/CPU/fds, DB size + pool, active jobs, uptime), charts over
   **1h / 6h / 24h / 7d / 30d** downsampled **server-side** with `date_bin` (≤ ~400 points), and a
@@ -573,6 +614,11 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   the price in force; nothing is saved until the operator ticks rows. Dated changes on the page
   ("$1.50 starting January 1, 2027") come back as **scheduled versions** and are saved as
   future rows. The price form has the same lookup for one model (*Fill from the official page*).
+  A provider whose page the AI could not read says WHY, in the provider's own words
+  (`price_lookup._why`, one line, 300 characters; `llm_anthropic._wrap` now reports Anthropic's
+  own sentence with the HTTP status instead of `Error code: 400 - {...}`, on every screen).
+  The lookup reads all the providers' pages with the deployment's text model, so one
+  account-level refusal there fails every row of the table at once.
 - **Visitors: what an address may cost, and who spent what from where** (2026-12-10;
   `services/visitors.py`, `routers/visitors_admin.py` at `/admin/anonymous/{visitors,ip-rules}`,
   `db/visitors.sql`, console `app/console/VisitorsPanel.tsx` in the *Anonymous limits* tab,
@@ -1339,6 +1385,31 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   (`/console#typo`) is left as typed; the search finds screens and named headings, not single
   records; the feature list is hand-kept (a renamed heading needs its row changed, the test
   only checks the key exists).
+- **2026-12-10 (night) — the pages regrouped by purpose; the price lookup says why it failed.**
+  The owner: the navigation was still bad in looks, logic and architecture; review every
+  page's purpose, find what is doubled or shows almost the same, unite it, keep it simple.
+  Three read-only audits (the workspace page; the console and AI setup; usage, NOC, account,
+  the public page) found that the sidebar copied the page files. Rebuilt as §3 describes: two
+  sides shown one at a time, groups by purpose, 13 console screens to 9, 9 KB sections to 6,
+  Server health into Monitoring, emoji out, the set-up groups folded. Every old address still
+  opens the right screen. In the same message every row of *Official prices* read "Page not
+  read ... (LLMError)". The server's log needs the VPN, so the cause was found with one
+  anonymous analysis on production: Anthropic was refusing every call at the account level
+  (HTTP 400). That stops every Claude feature, not only the lookup, and only the account's
+  owner can clear it; what code could fix is that the screen showed an exception's class name,
+  and it now shows the provider's sentence (§3). Looked at in a browser on a local instance as
+  the operator, a workspace member, a registered account and a visitor: both sides and the
+  switch, every moved address (`/console#health`, `?tab=voices`, `?tab=storage`,
+  `/workspace#kb/overview`), search by an old name and a feature picked from it, the phone
+  drawer, light theme, Georgian. **Not done:** the folded screens are the old cards stacked
+  on one screen, not redesigned; doubles the audits found and this round left: the account's
+  *Text to Speech* and *Audio Converter* are second copies of the public page's panels, there
+  are three rubric editors (workspace, account, console default) and two Histories, sentiment
+  guidance is editable in *Analyse a call* and in *Sentiment*, a workspace's text key in *AI
+  per workspace* and in its own *AI providers*, usage's *Recordings* / *Chat bot* / *All
+  calls* could be one ledger, and the public page treats a signed-in operator as an anonymous
+  visitor on its Transcribe and Sentiment tabs; `/workspace` still opens on the knowledge
+  base although *Calls* is listed first; the guides' screenshots show the old navigation.
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.

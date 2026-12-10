@@ -1,11 +1,11 @@
-/* The map of the app: every page, every tab of a page, every section of a tab.
+/* The map of the app: every screen, and the group it is listed under.
    =========================================================================
    ONE list, read by the sidebar (`components/Shell.tsx`), by its search box and by the
    breadcrumb. Before this file the same facts lived in four places that could not see each
    other: the top bar's page list, each page's own tab strip, the knowledge base's strip of
    sections under that, and nowhere at all for "which screen is the kill switch on".
 
-   A node's `id` is its address inside the app and nothing else needs to be stored:
+   A screen's `id` is its address inside the app and nothing else needs to be stored:
 
        console            the page            → /console
        console/users      a tab of it         → /console#users
@@ -36,16 +36,26 @@ export interface Who {
 }
 
 export interface NavNode {
+  /** A screen: its address (`console/users`). A group: `g:<name>`, which is nobody's address. */
   id: string;
-  /** i18n key of the name shown in the sidebar: always the name the screen already has. */
+  /** i18n key of the name shown in the sidebar and in the trail above the page. */
   label: string;
+  /** A heading that screens are listed under. Not a place: no address, never a search hit. */
+  group?: true;
+  /** A group's icon: a name `components/Shell.tsx` knows how to draw. */
   icon?: string;
+  /** A group that starts folded: what is set up once and then left alone. It opens when a
+      person opens it (remembered) and whenever the screen on show is inside it. */
+  folded?: true;
+  /** A screen with no row of its own (see `h` below). */
+  hidden?: true;
   /** i18n key of a comma-separated list of features on this screen. Never shown; the search
-      matches it, so "kill switch" finds Bot control and "IP" finds Anonymous limits. */
+      matches it, so "kill switch" finds Bot control and "IP" finds the visitors' limits. */
   words?: string;
   children?: NavNode[];
 }
 
+/** A context: the platform, a workspace, an account, the tools. Its nodes are groups. */
 export interface NavSection {
   id: string;
   label: string;
@@ -147,122 +157,219 @@ export function urlSteps(at: Place, from: string, to: string, move: boolean): Ur
 
 /* ---------------- the tree ---------------- */
 
-const n = (id: string, label: string, icon?: string, children?: NavNode[]): NavNode => ({
-  id, label, words: `navk.${id.replace(/\//g, '.')}`, ...(icon ? { icon } : {}), ...(children ? { children } : {}),
+/* Three steps, and never more: a CONTEXT (the platform, a workspace, an account), a GROUP of
+   screens that do one job together, and the SCREEN. A group is a heading, not a place: it has
+   no address and nothing opens when it is picked.
+
+   WHERE A SCREEN IS LISTED AND WHERE IT LIVES ARE TWO THINGS. A screen's id is still its
+   address (`console/anon` is `/console#anon`), but its group is chosen by what a person is
+   doing, not by which page file renders it. That is why the review queue (`workspace/health`,
+   a tab of the workspace page) is listed with the knowledge base it edits, and why the three
+   monitoring screens of `/noc` and the five of `/usage` are groups of their own beside the
+   console's tabs. The first version of this file mirrored the page files (page, tab, section),
+   which made 45 rows for an operator, a third level, and "Health" twice. */
+
+const n = (id: string, label: string, children?: NavNode[]): NavNode => ({
+  id, label, words: `navk.${id.replace(/\//g, '.')}`, ...(children ? { children } : {}),
+});
+/** A screen with no row of its own: it is reached from the screen it sits under (a document's
+    chunks from the Documents list) or from a strip on its own page (the public page's tabs).
+    It keeps its address, its place in the trail and its place in the search. */
+const h = (id: string, label: string): NavNode => ({ ...n(id, label), hidden: true });
+const g = (id: string, label: string, icon: string, children: NavNode[], folded = false): NavNode => ({
+  id: `g:${id}`, label, group: true, icon, children, ...(folded ? { folded: true as const } : {}),
 });
 
-const KB_SECTIONS: NavNode[] = [
-  n('workspace/kb/overview', 'kba.tab.overview'),
-  n('workspace/kb/documents', 'kba.tab.documents'),
-  n('workspace/kb/import', 'kba.tab.import'),
-  n('workspace/kb/chunks', 'kba.chunks'),
-  n('workspace/kb/retrieval', 'pg.tab.retrieval'),
-  n('workspace/kb/duplicates', 'kba.tab.duplicates'),
-  n('workspace/kb/activity', 'kba.tab.activity'),
-  n('workspace/kb/ask', 'kb.ask.section'),
-  n('workspace/kb/maint', 'tkb.tab.maint'),
-];
-
-/** The workspace's tabs, in the order the page has always shown them. `ai` (which provider
-    key a workspace runs on) is the operator's alone; see `app/workspace/page.tsx`. */
-function workspaceNodes(operator: boolean): NavNode[] {
+/** A workspace, for its own users and for the operator acting as it. `ai` (which provider key
+    a workspace runs on) is the operator's alone; see `app/workspace/page.tsx`. */
+function workspaceGroups(operator: boolean): NavNode[] {
   return [
-    n('workspace/kb', 'tab.kb', '📚', KB_SECTIONS),
-    n('workspace/analyze', 'tab.analyze', '🎧'),
-    n('workspace/bulk', 'bk.tab', '📦'),
-    n('workspace/rubric', 'tab.scoring', '🎯'),
-    n('workspace/crm', 'crm.forms.tab', '📋'),
-    n('workspace/sentiment', 'snt.tab', '💬'),
-    n('workspace/transcription', 'tr.heading', '🎙'),
-    ...(operator ? [n('workspace/ai', 'ai.tab', '🔑')] : []),
-    n('workspace/health', 'cur.tab', '🩺'),
-    n('workspace/bot', 'tab.bot', '🤖'),
-    n('workspace/history', 'tab.history', '🗂'),
+    g('calls', 'nav.g.calls', 'calls', [
+      n('workspace/analyze', 'tab.analyze'),
+      n('workspace/bulk', 'bk.tab'),
+      n('workspace/history', 'tab.history'),
+    ]),
+    g('kb', 'tab.kb', 'book', [
+      n('workspace/kb/documents', 'kba.tab.documents', [h('workspace/kb/chunks', 'kba.chunks')]),
+      n('workspace/kb/import', 'kba.tab.import'),
+      n('workspace/kb/retrieval', 'pg.tab.retrieval'),
+      n('workspace/health', 'cur.tab'),
+      n('workspace/kb/ask', 'kb.ask.section'),
+      n('workspace/kb/maint', 'tkb.tab.maint'),
+    ]),
+    g('settings', 'nav.g.settings', 'sliders', [
+      n('workspace/rubric', 'tab.scoring'),
+      n('workspace/crm', 'crm.forms.tab'),
+      n('workspace/sentiment', 'snt.tab'),
+      n('workspace/transcription', 'tr.heading'),
+      n('workspace/bot', 'tab.bot'),
+      ...(operator ? [n('workspace/ai', 'ai.tab')] : []),
+    ]),
   ];
 }
 
-const ACCOUNT_NODES: NavNode[] = [
-  n('account/analyse', 'tab.analyze', '🎧'),
-  n('account/tts', 'tab.tts', '🗣'),
-  n('account/convert', 'tab.convert', '🎚'),
-  n('account/history', 'tab.history', '🗂'),
-  n('account/rubric', 'tab.scoring', '🎯'),
-  n('account/profile', 'ac.tab.profile', '👤'),
+const ACCOUNT_GROUPS: NavNode[] = [
+  g('account', 'nav.account', 'user', [
+    n('account/analyse', 'tab.analyze'),
+    n('account/tts', 'tab.tts'),
+    n('account/convert', 'tab.convert'),
+    n('account/history', 'tab.history'),
+    n('account/rubric', 'tab.scoring'),
+    n('account/profile', 'ac.tab.profile'),
+  ]),
 ];
 
-const PLATFORM_NODES: NavNode[] = [
-  n('console', 'nav.console', '🛠', [
+/** The operator's platform: what is looked at every day first and open; what is set up once
+    last and folded, so the whole list fits a laptop screen without scrolling. */
+const PLATFORM_GROUPS: NavNode[] = [
+  g('customers', 'nav.g.customers', 'people', [
     n('console/tenants', 'adm.tenants'),
-    n('console/health', 'adm.health'),
     n('console/users', 'pb.users'),
-    n('console/embeddings', 'adm.embeddings'),
-    n('console/anon', 'adm.anon'),
-    n('console/storage', 'pb.storage'),
-    n('console/defrubric', 'pb.defrubric'),
-    n('console/defcrm', 'crm.def.tab'),
-    n('console/defbot', 'pb.defbot'),
-    n('console/ai', 'ai.tab'),
-    n('console/integrations', 'adm.integrations'),
-    n('console/voices', 'adm.voices'),
-    n('console/bot', 'adm.bot'),
+    n('console/anon', 'nav.s.visitors'),
   ]),
-  n('usage', 'nav.usage', '📊', [
+  g('usage', 'nav.usage', 'chart', [
     n('usage/overview', 'usage.tab.overview'),
     n('usage/recordings', 'usage.tab.recordings'),
     n('usage/bot', 'usage.tab.bot'),
     n('usage/calls', 'usage.tab.calls'),
     n('usage/prices', 'um.tab.prices'),
   ]),
-  n('aicfg', 'nav.aicfg', '🧩'),
-  n('noc', 'nav.noc', '📡', [
-    n('noc/live', 'noc.mode.live'),
-    n('noc/history', 'noc.mode.history'),
+  g('monitoring', 'nav.g.monitoring', 'pulse', [
+    n('noc/live', 'nav.s.live'),
+    n('noc/trends', 'nav.s.load'),
+    n('noc/history', 'nav.s.nochistory'),
+  ]),
+  g('ai', 'nav.g.ai', 'spark', [
+    n('console/ai', 'ai.tab'),
+    n('aicfg', 'nav.s.aicfg'),
+  ], true),
+  g('bot', 'nav.g.bot', 'chat', [
+    n('console/defbot', 'pb.defbot'),
+    n('console/bot', 'adm.bot'),
+  ], true),
+  g('defaults', 'nav.g.defaults', 'stack', [
+    n('console/defrubric', 'pb.defrubric'),
+    n('console/defcrm', 'crm.def.tab'),
+    n('console/analysis', 'nav.s.analysis'),
+  ], true),
+];
+
+const TOOL_GROUPS: NavNode[] = [
+  g('tools', 'nav.sec.tools', 'tool', [
+    n('editor', 'nav.editor'),
+    /* The public page keeps its own strip of tabs for everybody (`app/page.tsx`): four rows
+       here for a page a signed-in person visits to see what visitors see were four too many. */
+    n('home', 'nav.public', [
+      h('home/tts', 'tab.tts'),
+      h('home/stt', 'tab.stt'),
+      h('home/sentiment', 'tab.sentiment'),
+      h('home/convert', 'tab.convert'),
+    ]),
   ]),
 ];
 
-const TOOL_NODES: NavNode[] = [
-  n('home', 'nav.public', '🌐', [
-    n('home/tts', 'tab.tts'),
-    n('home/stt', 'tab.stt'),
-    n('home/sentiment', 'tab.sentiment'),
-    n('home/convert', 'tab.convert'),
-  ]),
-  n('editor', 'nav.editor', '✂️'),
-];
+/** The contexts a session can stand in. With both, the sidebar shows one at a time. */
+export const CONTEXTS = ['platform', 'workspace'] as const;
 
-/** The sidebar for one browser tab's sessions, top to bottom in the order of how often each
-    part is reached for: the workspace (or the account), then the operator's platform pages,
-    then the tools everybody has.
+/** The sidebar for one browser tab's sessions.
 
-    A workspace token wins over an admin token for the workspace section, exactly as the page
+    A workspace token wins over an admin token for the workspace context, exactly as the page
     itself decides it: a superadmin who deliberately signed into a workspace is that
-    workspace's user there, so the operator-only tab is not offered. */
+    workspace's user there, so the operator-only screen is not offered. */
 export function buildNav(who: Who): NavSection[] {
   const out: NavSection[] = [];
-  if (who.tenant) out.push({ id: 'workspace', label: 'nav.workspace', nodes: workspaceNodes(false) });
-  else if (who.admin) out.push({ id: 'workspace', label: 'nav.kb', nodes: workspaceNodes(true) });
-  if (who.user) out.push({ id: 'account', label: 'nav.account', nodes: ACCOUNT_NODES });
-  if (who.admin) out.push({ id: 'platform', label: 'nav.sec.platform', nodes: PLATFORM_NODES });
-  out.push({ id: 'tools', label: 'nav.sec.tools', nodes: TOOL_NODES });
+  if (who.admin) out.push({ id: 'platform', label: 'nav.sec.platform', nodes: PLATFORM_GROUPS });
+  if (who.tenant) out.push({ id: 'workspace', label: 'nav.workspace', nodes: workspaceGroups(false) });
+  else if (who.admin) out.push({ id: 'workspace', label: 'nav.ctx.workspace', nodes: workspaceGroups(true) });
+  if (who.user) out.push({ id: 'account', label: 'nav.account', nodes: ACCOUNT_GROUPS });
+  out.push({ id: 'tools', label: 'nav.sec.tools', nodes: TOOL_GROUPS });
   return out;
 }
 
 /** Every session at once: the whole map. For tests and for checking the dictionaries. */
 export const FULL_NAV: NavSection[] = [
-  { id: 'workspace', label: 'nav.kb', nodes: workspaceNodes(true) },
-  { id: 'account', label: 'nav.account', nodes: ACCOUNT_NODES },
-  { id: 'platform', label: 'nav.sec.platform', nodes: PLATFORM_NODES },
-  { id: 'tools', label: 'nav.sec.tools', nodes: TOOL_NODES },
+  { id: 'platform', label: 'nav.sec.platform', nodes: PLATFORM_GROUPS },
+  { id: 'workspace', label: 'nav.ctx.workspace', nodes: workspaceGroups(true) },
+  { id: 'account', label: 'nav.account', nodes: ACCOUNT_GROUPS },
+  { id: 'tools', label: 'nav.sec.tools', nodes: TOOL_GROUPS },
 ];
 
+/* ---------------- screens that moved ---------------- */
+
+/** Old addresses, and where what was on them is now. Eight screens were folded into their
+    neighbours (2026-12-10): the console's Health is the monitoring page's "Server load",
+    Voices and Embeddings are cards of AI providers, Storage and Integrations are one screen,
+    and the knowledge base's Overview, Duplicates and Activity sit on Documents and
+    Maintenance. A bookmark, a link in a message and `?tab=` still open the right place. */
+export const MOVED: Readonly<Record<string, string>> = {
+  'console/health': 'noc/trends',
+  'console/voices': 'console/ai',
+  'console/embeddings': 'console/ai',
+  'console/storage': 'console/analysis',
+  'console/integrations': 'console/analysis',
+  'workspace/kb/overview': 'workspace/kb/documents',
+  'workspace/kb/duplicates': 'workspace/kb/maint',
+  'workspace/kb/activity': 'workspace/kb/maint',
+};
+
+/** Where a screen is now: itself, unless it moved. */
+export const movedTo = (id: string): string => MOVED[id] || id;
+
+/** Every screen under some nodes, groups looked through. */
+function eachScreen(nodes: ReadonlyArray<NavNode>, visit: (node: NavNode) => void): void {
+  for (const x of nodes) {
+    if (!x.group) visit(x);
+    if (x.children) eachScreen(x.children, visit);
+  }
+}
+
+/** Is this an address the app knows: a screen, the start of one (`workspace/kb`), or one that
+    moved? Anything else in a fragment is somebody else's (`/usage#<workspace id>`) or a typo. */
+export function knownAddress(id: string): boolean {
+  if (MOVED[id]) return true;
+  let known = false;
+  for (const s of FULL_NAV) eachScreen(s.nodes, x => { if (isUnder(x.id, id)) known = true; });
+  return known;
+}
+
+/** The context a node is listed in (`platform`, `workspace`, `account`, `tools`), or ''. */
+export function sectionOf(sections: NavSection[], id: string): string {
+  for (const s of sections) {
+    let found = false;
+    eachScreen(s.nodes, x => { if (x.id === id) found = true; });
+    if (found) return s.id;
+  }
+  return '';
+}
+
+/** Which context the sidebar shows, for a session that has both (`CONTEXTS`); null for one
+    that does not, which is shown everything it has.
+
+    The screen decides: on a platform screen the platform's rows, on a workspace screen the
+    workspace's. `picked` is the switch flipped by hand, to look at the other side without
+    leaving; it holds until the next move. On a screen that is in neither (the audio editor,
+    the public page) the side last looked at stays (`remembered`). */
+export function contextFor(
+  sections: NavSection[], active: string, picked: string | null, remembered: string | null,
+): string | null {
+  const has = (id: string | null): id is string => !!id && sections.some(s => s.id === id);
+  if (!CONTEXTS.every(has)) return null;
+  const isContext = (id: string | null): id is string => !!id && (CONTEXTS as readonly string[]).includes(id);
+  if (isContext(picked)) return picked;
+  const here = sectionOf(sections, active);
+  if (isContext(here)) return here;
+  return isContext(remembered) ? remembered : CONTEXTS[0];
+}
+
 /** Drop the nodes a page says are not there right now (a feature the operator switched off,
-    a section only an owner has), with everything under them. */
+    a section only an owner has), with everything under them, and any group left empty. */
 export function withoutNodes(sections: NavSection[], hide: readonly string[]): NavSection[] {
   if (!hide.length) return sections;
-  const gone = (id: string) => hide.some(h => isUnder(id, h));
+  const gone = (id: string) => hide.some(x => isUnder(id, x));
   const prune = (nodes: NavNode[]): NavNode[] => nodes
     .filter(x => !gone(x.id))
-    .map(x => (x.children ? { ...x, children: prune(x.children) } : x));
+    .map(x => (x.children ? { ...x, children: prune(x.children) } : x))
+    .filter(x => !x.group || (x.children || []).length > 0);
   return sections
     .map(s => ({ ...s, nodes: prune(s.nodes) }))
     .filter(s => s.nodes.length > 0);
@@ -330,14 +437,15 @@ export function hiddenAfter(store: HiddenStore, page: string, own: ReadonlyArray
 
 export interface Crumb { id: string; label: string }
 
-/** The way to a node, outermost first: its section, then every node down to it. Empty when
-    the id is not in this tree (a page the sidebar does not list, or a hidden node). */
+/** The way to a node, outermost first: its context, its group, then every screen down to it.
+    Empty when the id is not in this tree (a page the sidebar does not list, or a row a page
+    took out). A screen with no row of its own is in the tree and has a trail. */
 export function trailOf(sections: NavSection[], id: string): Crumb[] {
   const walk = (nodes: NavNode[], path: Crumb[]): Crumb[] | null => {
     for (const x of nodes) {
       const here = [...path, { id: x.id, label: x.label }];
       if (x.id === id) return here;
-      if (x.children && isUnder(id, x.id)) {
+      if (x.children) {
         const deeper = walk(x.children, here);
         if (deeper) return deeper;
       }
@@ -351,7 +459,8 @@ export function trailOf(sections: NavSection[], id: string): Crumb[] {
   return [];
 }
 
-/** The ids that must be open for `id` to be on screen: every node above it. */
+/** Everything `id` is listed under, outermost first: its group, and the screen a screen with
+    no row of its own sits under. */
 export function ancestorsOf(sections: NavSection[], id: string): string[] {
   return trailOf(sections, id).slice(1, -1).map(c => c.id);
 }
@@ -374,7 +483,7 @@ export function settleSteps(at: Place, active: string, onLoad: boolean): UrlStep
   if (!rest) return [];
   const here = fragmentOf(at.hash);
   if (!here && onLoad) return [];
-  if (here && here !== rest && !trailOf(FULL_NAV, `${pageOf(active)}/${here}`).length) return [];
+  if (here && here !== rest && !knownAddress(`${pageOf(active)}/${here}`)) return [];
   return urlSteps(at, active, active, false);
 }
 
@@ -425,8 +534,7 @@ export function featuresFor<T extends FeatureRow>(
   sections: NavSection[], who: Who, all: ReadonlyArray<T>,
 ): T[] {
   const have = new Set<string>();
-  const visit = (node: NavNode) => { have.add(node.id); (node.children || []).forEach(visit); };
-  sections.forEach(s => s.nodes.forEach(visit));
+  sections.forEach(s => eachScreen(s.nodes, node => have.add(node.id)));
   const operator = who.admin && !who.tenant;
   return all.filter(f => have.has(f.node) && (!f.operator || operator));
 }
@@ -480,9 +588,12 @@ export function searchNav(
   const hits: (NavHit & { rank: number })[] = [];
   const where = new Map<string, { node: NavNode; trail: string[] }>();
   const visit = (node: NavNode, trail: string[]) => {
-    where.set(node.id, { node, trail });
-    const { total, named } = weigh(node.label, node.words, trail);
-    if (total) hits.push({ node, trail, score: total, rank: named ? 1 : 3 });
+    // A group is a heading: it names what is under it (the trail) and is never a hit itself.
+    if (!node.group) {
+      where.set(node.id, { node, trail });
+      const { total, named } = weigh(node.label, node.words, trail);
+      if (total) hits.push({ node, trail, score: total, rank: named ? 1 : 3 });
+    }
     for (const kid of node.children || []) visit(kid, [...trail, node.label]);
   };
   for (const s of sections) for (const node of s.nodes) visit(node, [s.label]);

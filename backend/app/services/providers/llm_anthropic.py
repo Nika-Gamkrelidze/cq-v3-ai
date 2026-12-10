@@ -97,7 +97,21 @@ async def _stream_progress(st, meter: ProgressMeter) -> None:
 
 
 def _wrap(exc: anthropic.APIError) -> LLMError:
-    # Same message shape the call sites always produced, so their error text is unchanged.
+    """The provider's refusal as an LLMError a person can read.
+
+    The SDK's own text is `Error code: 400 - {'type': 'error', 'error': {...}}`: the sentence
+    that matters ("Your credit balance is too low ...") sits inside a printed dict, and that
+    is what every screen showed. When the body carries Anthropic's sentence, the message is
+    that sentence, followed by where it came from. Anything else (a timeout, a dropped
+    connection, a body in another shape) keeps the SDK's wording.
+    """
+    body = getattr(exc, "body", None)
+    err = body.get("error") if isinstance(body, dict) else None
+    said = err.get("message") if isinstance(err, dict) else None
+    if isinstance(said, str) and said.strip():
+        status = getattr(exc, "status_code", None)
+        where = f"Anthropic, HTTP {status}" if isinstance(status, int) else "Anthropic"
+        return LLMError(f"{said.strip()} ({where})")
     return LLMError(getattr(exc, "message", None) or str(exc))
 
 

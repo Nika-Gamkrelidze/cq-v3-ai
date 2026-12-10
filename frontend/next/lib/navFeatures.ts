@@ -29,8 +29,8 @@ export type NavFeature = {
 export const NAV_FEATURES: NavFeature[] = [
   /* ---- Workspace > Knowledge Base ---- */
 
-  // Overview
-  { node: 'workspace/kb/overview', label: 'tkb.overview.heading' },
+  // Documents: the counts over the table (they were a screen of their own, Overview)
+  { node: 'workspace/kb/documents', label: 'tkb.overview.heading' },
 
   // Documents: who may read a document (the bot or the team only)
   { node: 'workspace/kb/documents', label: 'vis.col' },
@@ -45,9 +45,11 @@ export const NAV_FEATURES: NavFeature[] = [
   // Test search: the plain keyword search under the playground
   { node: 'workspace/kb/retrieval', label: 'kb.searchlabel' },
 
-  // Duplicates
-  { node: 'workspace/kb/duplicates', label: 'kba.dup.exact' },
-  { node: 'workspace/kb/duplicates', label: 'kba.dup.near' },
+  // Maintenance: duplicates and the activity log are its cards now
+  { node: 'workspace/kb/maint', label: 'kba.tab.duplicates' },
+  { node: 'workspace/kb/maint', label: 'kba.tab.activity' },
+  { node: 'workspace/kb/maint', label: 'kba.dup.exact' },
+  { node: 'workspace/kb/maint', label: 'kba.dup.near' },
 
   // Ask the KB: the key is the operator's, the summary switch and the list are the workspace's
   { node: 'workspace/kb/ask', label: 'kb.access.title', operator: true },
@@ -158,14 +160,14 @@ export const NAV_FEATURES: NavFeature[] = [
   { node: 'console/tenants', label: 'btn.users' },
   { node: 'console/tenants', label: 'adm.openreport' },
 
-  // Health: the charts, the load table, the sampler's settings
-  { node: 'console/health', label: 'hl.c.cpu' },
-  { node: 'console/health', label: 'hl.c.mem' },
-  { node: 'console/health', label: 'hl.c.net' },
-  { node: 'console/health', label: 'hl.c.diskio' },
-  { node: 'console/health', label: 'hl.c.ms' },
-  { node: 'console/health', label: 'hl.tenants' },
-  { node: 'console/health', label: 'hl.set.heading' },
+  // Monitoring > Server load: the charts, the load table, the sampler's settings
+  { node: 'noc/trends', label: 'hl.c.cpu' },
+  { node: 'noc/trends', label: 'hl.c.mem' },
+  { node: 'noc/trends', label: 'hl.c.net' },
+  { node: 'noc/trends', label: 'hl.c.diskio' },
+  { node: 'noc/trends', label: 'hl.c.ms' },
+  { node: 'noc/trends', label: 'hl.tenants' },
+  { node: 'noc/trends', label: 'hl.set.heading' },
 
   // Users: the registered tier's limits, then the accounts
   { node: 'console/users', label: 'pb.reg.heading' },
@@ -194,8 +196,9 @@ export const NAV_FEATURES: NavFeature[] = [
   { node: 'console/anon', label: 'vst.rules.heading' },
   { node: 'console/anon', label: 'adm.sentiment.heading' },
 
-  // Storage
-  { node: 'console/storage', label: 'pb.storage.days' },
+  // Analysis & storage: how long audio is kept
+  { node: 'console/analysis', label: 'pb.storage.heading' },
+  { node: 'console/analysis', label: 'pb.storage.days' },
 
   // Default rubric
   { node: 'console/defrubric', label: 'sc.normalize' },
@@ -221,13 +224,13 @@ export const NAV_FEATURES: NavFeature[] = [
   { node: 'console/ai', label: 'ai.test' },
   { node: 'console/ai', label: 'ai.setdefault' },
 
-  // Integrations
-  { node: 'console/integrations', label: 'adm.intkeys' },
-  { node: 'console/integrations', label: 'tr.heading' },
-  { node: 'console/integrations', label: 'adm.instructions' },
+  // Analysis & storage: transcription defaults and the analysis instructions
+  { node: 'console/analysis', label: 'tr.heading' },
+  { node: 'console/analysis', label: 'adm.instructions' },
 
-  // Voices
-  { node: 'console/voices', label: 'adm.voicevis' },
+  // AI providers: the voices visitors may pick, and the embeddings provider
+  { node: 'console/ai', label: 'adm.voicevis' },
+  { node: 'console/ai', label: 'adm.embprov' },
 
   // Bot control: the brake, then the chat service's keys
   { node: 'console/bot', label: 'kill.heading' },

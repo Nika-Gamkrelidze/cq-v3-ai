@@ -8,6 +8,7 @@ import { useHashNav, userMove } from '@/lib/useHashNav';
 import { usePoll } from '@/lib/usePoll';
 import { useI18n } from '@/lib/useI18n';
 import { adminGet } from '../console/api';
+import HealthTab from '../console/HealthTab';
 import Board, { ChartCard } from './Board';
 import History from './History';
 import { liveIndicator } from './live';
@@ -22,9 +23,18 @@ import { useNocStream } from './useNocStream';
    by hand. The last-hour charts are a separate read every 30 s; both pause while the tab is
    hidden. History mode shows what was stored (the History view). The server decides every
    colour (backend/app/services/noc.py, fixed thresholds); this page names things and gets out
-   of the way. Superadmin only, like the API behind it. */
+   of the way. Superadmin only, like the API behind it.
 
-type Mode = 'live' | 'history';
+   THREE SCREENS, one question each: is it healthy NOW (Live status), how has the server been
+   LOADED over an hour to a month and by which workspace (Server load), and what was the state
+   at a minute in the PAST (Status history). Server load is the console's old Health tab
+   (`../console/HealthTab`), moved here on 2026-12-10: it draws the same sampler the live
+   board's host tiles do, and two pages named Health and NOC answered one question from two
+   places. `/console#health` still arrives here (`MOVED` in lib/nav.ts). */
+
+type Mode = 'live' | 'trends' | 'history';
+const MODES: readonly Mode[] = ['live', 'trends', 'history'];
+const isMode = (v: string | null): v is Mode => !!v && (MODES as readonly string[]).includes(v);
 const MODE_KEY = 'cq_noc_mode';
 
 interface SeriesPayload { points: SeriesPoint[] }
@@ -44,7 +54,7 @@ export default function NocPage() {
       window.location.replace(r === 'tenant' ? '/workspace' : '/account');
       return;
     }
-    try { if (localStorage.getItem(MODE_KEY) === 'history') setMode('history'); } catch { /* blocked storage */ }
+    try { const kept = localStorage.getItem(MODE_KEY); if (isMode(kept)) setMode(kept); } catch { /* blocked storage */ }
     setRole(r);
   }, []);
   const operator = role === 'superadmin';
@@ -54,13 +64,13 @@ export default function NocPage() {
     try { localStorage.setItem(MODE_KEY, m); } catch { /* blocked storage */ }
   }, []);
 
-  /* Live and History are rows of the sidebar (`lib/nav.ts`), not a switch on this page.
+  /* The three screens are rows of the sidebar (`lib/nav.ts`), not a switch on this page.
      `/noc#history` is how the sidebar opens one from another page, what the address says
      while it is showing, and how Back and Forward arrive. */
-  useHashNav(fragment => { if (fragment === 'live' || fragment === 'history') pick(fragment); });
+  useHashNav(fragment => { if (isMode(fragment)) pick(fragment); });
   const onNavigate = useCallback((id: string) => {
     const m = restOf(id);
-    if (m === 'live' || m === 'history') pick(m);
+    if (isMode(m)) pick(m);
   }, [pick]);
 
   // One-second clock so "updated N s ago" and every relative time tick; idle while hidden.
@@ -105,7 +115,7 @@ export default function NocPage() {
         <main className="narrow">
           <div className="card">
             <p className="lead">{t('noc.adminonly')}</p>
-            <div className="actions"><a className="ghost" href="/tenant.html">{t('nav.signin')}</a></div>
+            <div className="actions"><a className="ghost" href="/workspace">{t('nav.signin')}</a></div>
           </div>
         </main>
       </Shell>
@@ -131,10 +141,13 @@ export default function NocPage() {
   return (
     <Shell tag="Console" page="noc" active={`noc/${mode}`} onNavigate={onNavigate}>
       <main className="console">
-        <div style={{ marginBottom: 18 }}>
-          <h1 style={{ margin: 0, fontSize: 'clamp(24px,4vw,32px)' }}>{t('noc.title')}</h1>
-          <p className="lead">{t('noc.lead')}</p>
-        </div>
+        {/* The board's own title. Server load opens with its own heading and its own Refresh. */}
+        {mode === 'trends' ? null : (
+          <div style={{ marginBottom: 18 }}>
+            <h1 style={{ margin: 0, fontSize: 'clamp(24px,4vw,32px)' }}>{t('noc.title')}</h1>
+            <p className="lead">{t('noc.lead')}</p>
+          </div>
+        )}
 
         {live ? (
           <Board
@@ -158,6 +171,9 @@ export default function NocPage() {
               </>
             )}
           />
+        ) : mode === 'trends' ? (
+          /* Mounted only while it is showing: it polls, and its timers stop when nobody looks. */
+          <HealthTab />
         ) : <History t={t} lang={lang} now={now} onLive={() => { userMove(); pick('live'); }} />}
       </main>
     </Shell>

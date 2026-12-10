@@ -31,7 +31,7 @@ import Shell from '@/components/Shell';
 import { Select } from '@/components/ui/Select';
 import { toast } from '@/components/ui/Toast';
 import type { WorkbenchHandle } from '@/components/Workbench';
-import { restOf } from '@/lib/nav';
+import { movedTo, restOf } from '@/lib/nav';
 import { userMove } from '@/lib/useHashNav';
 import {
   ApiError, apiGet, apiMessage, apiSend, getActingTenant, readSession, sessionChanged, setActingTenant,
@@ -115,7 +115,8 @@ const TAB_KEYS = TABS.map(x => x.key);
     `rubric`, `kb`, `kb/import`. Null for anything else, so another page's fragment or a typo
     changes nothing. */
 function parseScreen(rest: string): { tab: TabName; sec?: KbSection } | null {
-  const [head, sub = ''] = rest.split('/');
+  // A section that was folded into a neighbour (`kb/overview`) is the neighbour (lib/nav.ts).
+  const [head, sub = ''] = restOf(movedTo(`workspace/${rest}`)).split('/');
   if (!TAB_KEYS.includes(head as TabName)) return null;
   if (head === 'kb' && sub) return isKbSection(sub) ? { tab: 'kb', sec: sub } : null;
   return sub ? null : { tab: head as TabName };
@@ -136,7 +137,7 @@ export default function WorkspacePage() {
   const [tab, setTab] = useState<TabName>('kb');
   /** Which section of the knowledge base is showing. Here, not in `KbTab`, because the
       sidebar chooses it. */
-  const [kbSec, setKbSec] = useState<KbSection>('overview');
+  const [kbSec, setKbSec] = useState<KbSection>('documents');
 
   /* Switching workspace starts fresh loads while the previous ones are still in flight.
      Whichever lands last wins the DOM, so without this an operator who switches quickly can end
@@ -352,7 +353,7 @@ export default function WorkspacePage() {
   /* EVERY link to a tab of this page, not just the rubric's. `hashchange` cannot be the only
      handler for the rest of them: it fires when the fragment CHANGES, so a click on a link to
      the fragment that is already in the bar does nothing at all (a fragment for the KB tab
-     names a section too, `#kb/overview`, so a plain `#kb` link is rarely that, but `#crm`
+     names a section too, `#kb/documents`, so a plain `#kb` link is rarely that, but `#crm`
      is). The same click is also a full document load for an operator who arrived at
      `/workspace?tenant=<uuid>`, because the target differs from the current URL outside the
      fragment, and reloading the SPA abandons the recording loaded in the workbench. A path is

@@ -30,18 +30,22 @@ import { Unanswered } from './kb/Unanswered';
 import { AskAccess } from './kb/AskAccess';
 import { AskSummary } from './kb/AskSummary';
 
-export type KbSection = 'overview' | 'documents' | 'import' | 'chunks' | 'retrieval' | 'duplicates' | 'activity'
-  | 'ask' | 'maint';
+export type KbSection = 'documents' | 'import' | 'chunks' | 'retrieval' | 'ask' | 'maint';
 type Section = KbSection;
 
+/* Six screens, where there were nine (2026-12-10). The three that went were not places a
+   person goes to do something, they were views of a neighbour:
+     * Overview was eight counts of the Documents table. It now sits over that table.
+     * Duplicates and Activity are housekeeping, like the export and the full re-embed, and
+       are cards of Maintenance.
+   Chunks is still a screen, with no row in the sidebar: it is one document's pieces, and it
+   is opened from that document's row or from a search hit (`openChunksFor`).
+   The old addresses still open the right screen (`MOVED` in lib/nav.ts). */
 export const KB_SECTIONS: { key: Section; label: string }[] = [
-  { key: 'overview', label: 'kba.tab.overview' },
   { key: 'documents', label: 'kba.tab.documents' },
   { key: 'import', label: 'kba.tab.import' },
   { key: 'chunks', label: 'kba.chunks' },
   { key: 'retrieval', label: 'pg.tab.retrieval' },
-  { key: 'duplicates', label: 'kba.tab.duplicates' },
-  { key: 'activity', label: 'kba.tab.activity' },
   // Ask the KB: the access key (superadmin acting as the workspace) and Unanswered questions
   // (owner + superadmin). Hidden from members, who can use neither.
   { key: 'ask', label: 'kb.ask.section' },
@@ -68,7 +72,7 @@ export function KbTab({ on, gen, sec, onSec: setSec }: {
   /* A member has no Ask the KB section (and no row for it in the sidebar). A bookmark or a
      change of role must not leave them looking at an empty one. */
   useEffect(() => {
-    if (sec === 'ask' && !ws.canConfigure) setSec('overview');
+    if (sec === 'ask' && !ws.canConfigure) setSec('documents');
   }, [sec, ws.canConfigure, setSec]);
 
   const openChunksFor = useCallback((docId: string) => {
@@ -82,10 +86,8 @@ export function KbTab({ on, gen, sec, onSec: setSec }: {
 
   return (
     <>
-      <div className={sec === 'overview' ? undefined : 'hidden'}>
-        <Overview on={shown('overview')} gen={gen} />
-      </div>
       <div className={sec === 'documents' ? undefined : 'hidden'}>
+        <Overview on={shown('documents')} gen={gen} />
         <Documents on={shown('documents')} gen={gen} reload={docGen} onChunks={openChunksFor} />
       </div>
       <div className={sec === 'import' ? undefined : 'hidden'}>
@@ -97,12 +99,6 @@ export function KbTab({ on, gen, sec, onSec: setSec }: {
       <div className={sec === 'retrieval' ? undefined : 'hidden'}>
         <Retrieval onChunks={openChunksFor} />
       </div>
-      <div className={sec === 'duplicates' ? undefined : 'hidden'}>
-        <Duplicates on={shown('duplicates')} gen={gen} />
-      </div>
-      <div className={sec === 'activity' ? undefined : 'hidden'}>
-        <Activity on={shown('activity')} gen={gen} />
-      </div>
       <div className={sec === 'ask' ? undefined : 'hidden'}>
         {ws.operator ? <AskAccess on={shown('ask')} gen={gen} /> : null}
         {ws.canConfigure ? <AskSummary on={shown('ask')} gen={gen} /> : null}
@@ -110,6 +106,8 @@ export function KbTab({ on, gen, sec, onSec: setSec }: {
       </div>
       <div className={sec === 'maint' ? undefined : 'hidden'}>
         <Maint on={shown('maint')} gen={gen} />
+        <Duplicates on={shown('maint')} gen={gen} />
+        <Activity on={shown('maint')} gen={gen} />
       </div>
     </>
   );

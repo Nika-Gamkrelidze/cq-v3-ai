@@ -126,7 +126,7 @@ export default function UsagePage() {
           <div className="card">
             <p className="lead">{t('usage.adminonly')}</p>
             <div className="actions">
-              <a className="ghost" href="/tenant.html">{t('nav.signin')}</a>
+              <a className="ghost" href="/workspace">{t('nav.signin')}</a>
             </div>
           </div>
         </main>

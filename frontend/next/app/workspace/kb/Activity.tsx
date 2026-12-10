@@ -34,6 +34,8 @@ export function Activity({ on, gen }: { on: boolean; gen: number }) {
 
   return (
     <div className="card">
+      {/* Named, now that it is a card of Maintenance and not a screen of its own. */}
+      <h3>{t('kba.tab.activity')}</h3>
       <div className="row" style={{ alignItems: 'flex-end' }}>
         <div style={{ flex: 1 }}>
           <label htmlFor="kActFilter">{t('tkb.act.filter')}</label>

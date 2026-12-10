@@ -153,7 +153,44 @@
   .kbd { display: none; }
 }
 
-/* ---------------- the tree ---------------- */
+/* ---------------- the switch between two sides ---------------- */
+
+/* The operator's two worlds (the platform, the workspace being worked in), one listed at a
+   time. Two plain buttons in one frame: the side that is listed looks pressed in. */
+.ctx {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  margin: 0 12px 10px;
+  padding: 3px;
+  border: 1px solid color-mix(in oklab, var(--hairline) 85%, transparent);
+  border-radius: 11px;
+  background: color-mix(in oklab, var(--ink) 40%, transparent);
+}
+.ctxBtn {
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 12.5px/1 var(--font-sans);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: color 0.18s var(--ease), background 0.18s var(--ease);
+}
+.ctxBtn:hover { color: var(--paper); }
+.ctxOn,
+.ctxOn:hover {
+  color: var(--paper);
+  background: var(--surface-2);
+  box-shadow: 0 1px 0 color-mix(in oklab, var(--paper) 7%, transparent) inset;
+}
+
+/* ---------------- the list: groups, and the screens under them ---------------- */
 
 .tree {
   flex: 1;
@@ -168,99 +205,79 @@
   margin: 0;
   padding: 0;
 }
-.sec + .sec { margin-top: 12px; }
-.secName {
-  padding: 8px 10px 5px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--muted);
-}
 
-.row {
-  position: relative;
-  display: flex;
-  align-items: stretch;
-  border-radius: 9px;
-}
-.row:hover { background: color-mix(in oklab, var(--surface-2) 55%, transparent); }
-.link {
-  flex: 1;
-  min-width: 0;
+.grp + .grp { margin-top: 4px; }
+/* A group's name: a heading that also folds the group away. Quieter than a row, so the eye
+   reads the rows and uses the headings to find its way. */
+.grpName {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 7px 10px;
+  padding: 7px 8px 5px 10px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 12px/1.3 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.18s var(--ease);
+}
+.grpName:hover { color: var(--paper); }
+.grpIco { flex: none; }
+.grpName .text { flex: 1; }
+.chev {
+  flex: none;
+  opacity: 0;
+  transition: transform 0.18s var(--ease), opacity 0.18s var(--ease);
+}
+.chevOpen { transform: rotate(90deg); }
+/* The arrow is there when it says something: on the way to the heading, and on a closed group. */
+.grpName:hover .chev,
+.grpName:focus-visible .chev,
+.grpName[aria-expanded='false'] .chev { opacity: 1; }
+/* A closed group that holds the screen on show carries the mark for it. */
+.grpHere { color: var(--paper); }
+.grpHere .grpIco { color: var(--beam); }
+
+/* A screen. Its text starts under the group's name, past the icon. */
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 5px 10px 5px 34px;
   border-radius: 9px;
   font-size: 13.5px;
   line-height: 1.3;
   color: var(--mist);
+  transition: color 0.15s var(--ease), background 0.15s var(--ease);
 }
-.link:hover,
-.row:hover .link,
-.onPath .link { color: var(--paper); }
-.ico {
-  flex: none;
-  width: 20px;
-  text-align: center;
-  font-size: 15px;
-  line-height: 1;
+.row:hover {
+  color: var(--paper);
+  background: color-mix(in oklab, var(--surface-2) 55%, transparent);
 }
 .text {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-/* Where you are. The one loud thing in the column: the brand's red, as a bar on the edge of
-   the sidebar for a top-level row and as a lit segment of the rail for a nested one. */
-.here { background: color-mix(in oklab, var(--beam) 13%, transparent); }
-.here:hover { background: color-mix(in oklab, var(--beam) 17%, transparent); }
-.here .link {
+/* Where you are. The one loud thing in the column: the brand's red, as a bar on the edge. */
+.here,
+.here:hover {
   color: var(--paper);
   font-weight: 600;
+  background: color-mix(in oklab, var(--beam) 13%, transparent);
 }
 .here::before {
   content: '';
   position: absolute;
   left: -10px;
-  top: 6px;
-  bottom: 6px;
+  top: 5px;
+  bottom: 5px;
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--beam);
-}
-
-.twist {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-.twist:hover { color: var(--paper); }
-.twist svg { transition: transform 0.18s var(--ease); }
-.twistOpen svg { transform: rotate(90deg); }
-
-/* A group's rows hang off a rail, so the eye can tell a tab's sections from the next tab. */
-.tree .kids {
-  margin: 2px 0 6px 19px;
-  padding-left: 9px;
-  border-left: 1px solid color-mix(in oklab, var(--hairline) 85%, transparent);
-}
-.kids .link {
-  padding: 6px 10px;
-  font-size: 13px;
-}
-.kids .here::before {
-  left: -10px;
-  top: 4px;
-  bottom: 4px;
-  width: 2px;
-  border-radius: 2px;
 }
 
 /* ---------------- search results ---------------- */
@@ -421,16 +438,23 @@
   /* Room for the last two steps only; the drawer shows the whole way. */
   .trail li:nth-last-child(n + 3) { display: none; }
   .trail li:nth-last-child(2)::before { content: none; }
-  /* Thumb-sized rows. */
-  .link { padding-top: 10px; padding-bottom: 10px; }
-  .kids .link { padding-top: 9px; padding-bottom: 9px; }
-  .twist { width: 40px; }
+}
+
+/* A finger, not a pointer (a phone, a tablet): thumb-sized rows, and the arrow of every group
+   is always there, because nothing can hover over it. */
+@media (hover: none), (max-width: 640px) {
+  .row { padding-top: 9px; padding-bottom: 9px; }
+  .grpName { padding-top: 10px; padding-bottom: 8px; }
+  .ctxBtn { height: 36px; }
+  .chev { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .side,
   .side.open,
-  .twist svg { transition: none; }
+  .chev,
+  .row,
+  .ctxBtn { transition: none; }
   /* The ring stays, still, until the class is taken off. */
   .main :global(.nav-found) { animation: none; }
 }

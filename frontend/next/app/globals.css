@@ -121,11 +121,8 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--cora
 
 /* ---- Which frame is painted ----
    A signed-in person gets the sidebar (components/Shell.tsx and its module), a visitor this
-   top bar. `data-nav` is stamped on <html> before first paint (app/layout.tsx). A page's own
-   strip of tabs marked `.page-tabs` exists for the visitor's frame only: in the sidebar frame
-   the same tabs are rows of the tree, and showing both would be two answers to one question. */
-html[data-nav="side"] .app-header,
-html[data-nav="side"] .page-tabs { display:none; }
+   top bar. `data-nav` is stamped on <html> before first paint (app/layout.tsx). */
+html[data-nav="side"] .app-header { display:none; }
 /* The sidebar is open OVER the page (a phone, or folded by choice): the page behind does not
    scroll. `data-drawer` is stamped by components/Shell.tsx for as long as it is open. On
    <body>, not <html>: the page's scrolling is body's `overflow`, handed up to the window, and

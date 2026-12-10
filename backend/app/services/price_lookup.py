@@ -74,6 +74,25 @@ class LookupError_(Exception):
     """A source could not be read; reported per provider, never raised to the caller."""
 
 
+MAX_REASON_CHARS = 300
+
+
+def _why(exc: BaseException) -> str:
+    """The text AI's own reason for a failed reading, on one line, for the operator.
+
+    The page used to say only "(LLMError)", which is the class name: an empty credit balance,
+    a wrong key and a model that no longer exists all looked the same, and the sentence that
+    tells them apart was in the server log alone. This screen is superadmin only, and the
+    text adapters put no key in an error.
+    """
+    text = " ".join(str(exc).split())
+    if not text:
+        return f"{exc.__class__.__name__}."
+    if len(text) > MAX_REASON_CHARS:
+        text = text[:MAX_REASON_CHARS].rstrip() + "…"
+    return text
+
+
 # ---------------------------------------------------------------------------------------------
 # Fetch + text
 # ---------------------------------------------------------------------------------------------
@@ -543,7 +562,7 @@ async def _one_provider(provider: str, items: list[dict], client: httpx.AsyncCli
         except llm.LLMError as exc:
             log.warning("price lookup failed for %s: %s", provider, exc)
             return [{**b, "source_url": url, "status": "error", "prices": {},
-                     "error": f"The AI could not read the page ({exc.__class__.__name__})."}
+                     "error": f"The AI could not read the page: {_why(exc)}"}
                     for b in base]
         read_at = time.time()
         _cache[key] = (read_at, reads)

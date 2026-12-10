@@ -76,7 +76,7 @@ export const en: Dict = {
   'v.nopreview': 'No preview',
   'v.unavailable': 'Not in this ElevenLabs account',
   'v.pickone': 'Select at least one voice, or untick the restriction.',
-  'v.loadfail': 'Could not load voices from ElevenLabs. Check the API key in Integrations.',
+  'v.loadfail': 'Could not load the voices. Check the Text to speech connection above.',
 
   'pb.defbot': 'Default bot',
   'pb.defbot.heading': 'Default bot settings',
@@ -374,7 +374,7 @@ export const en: Dict = {
   'pb.storage.days': 'Keep recordings for (days)',
   'adm.openreport': 'Open report',
   'pb.storage.hint': '1 to 90 days: no audio is kept longer than 90 days. An anonymous visitor’s row is stripped in full; a tenant’s or an account’s row keeps its transcript and results and loses only the audio file.',
-  'pb.storage.moved': 'Retention moved to the Storage tab: one number now covers every stored recording, not only anonymous ones.',
+  'pb.storage.moved': 'How long recordings are kept is set in Defaults, Analysis & storage: one number covers every stored recording, not only anonymous ones.',
 
   'pb.defrubric.heading': 'Default rubric',
   'pb.defrubric.desc': 'Scored against by every tenant and registered account that has not saved a rubric of its own.',
@@ -533,7 +533,7 @@ export const ka: Dict = {
   'v.nopreview': 'ნიმუში არ არის',
   'v.unavailable': 'ამ ElevenLabs ანგარიშში არ არის',
   'v.pickone': 'მონიშნეთ მინიმუმ ერთი ხმა ან მოხსენით შეზღუდვა.',
-  'v.loadfail': 'ხმების ჩატვირთვა ElevenLabs-იდან ვერ მოხერხდა. შეამოწმეთ API გასაღები ინტეგრაციებში.',
+  'v.loadfail': 'ხმების ჩატვირთვა ვერ მოხერხდა. შეამოწმეთ ზემოთ კავშირი „ტექსტიდან მეტყველება“.',
 
   'pb.defbot': 'ნაგულისხმევი ბოტი',
   'pb.defbot.heading': 'ბოტის ნაგულისხმევი პარამეტრები',
@@ -827,7 +827,7 @@ export const ka: Dict = {
   'pb.storage.days': 'ჩანაწერების შენახვა (დღე)',
   'adm.openreport': 'ანგარიშის გახსნა',
   'pb.storage.hint': '1-დან 90 დღემდე: არცერთი აუდიო 90 დღეზე მეტხანს არ ინახება. ანონიმური ვიზიტორის ჩანაწერი მთლიანად იშლება; ტენანტისა და ანგარიშის ჩანაწერს რჩება ტრანსკრიპტი და შედეგები, კარგავს მხოლოდ აუდიოფაილს.',
-  'pb.storage.moved': 'შენახვის ვადა გადავიდა ჩანართში „შენახვა“: ერთი რიცხვი ახლა ყველა შენახულ ჩანაწერზე ვრცელდება, არა მხოლოდ ანონიმურზე.',
+  'pb.storage.moved': 'ჩანაწერების შენახვის ვადა იცვლება აქ: ნაგულისხმევი, ანალიზი და შენახვა. ერთი რიცხვი ყველა შენახულ ჩანაწერზე ვრცელდება, არა მხოლოდ ანონიმურზე.',
 
   'pb.defrubric.heading': 'ნაგულისხმევი რუბრიკა',
   'pb.defrubric.desc': 'ამით ფასდება ყველა ტენანტი და რეგისტრირებული ანგარიში, რომელსაც საკუთარი რუბრიკა არ შეუნახავს.',
@@ -986,7 +986,7 @@ export const ru: Dict = {
   'v.nopreview': 'Нет образца',
   'v.unavailable': 'Нет в этом аккаунте ElevenLabs',
   'v.pickone': 'Выберите хотя бы один голос или снимите ограничение.',
-  'v.loadfail': 'Не удалось загрузить голоса из ElevenLabs. Проверьте API-ключ в «Интеграциях».',
+  'v.loadfail': 'Не удалось загрузить голоса. Проверьте выше подключение «Синтез речи».',
 
   'pb.defbot': 'Бот по умолчанию',
   'pb.defbot.heading': 'Настройки бота по умолчанию',
@@ -1280,7 +1280,7 @@ export const ru: Dict = {
   'pb.storage.days': 'Хранить записи (дней)',
   'adm.openreport': 'Открыть отчёт',
   'pb.storage.hint': 'От 1 до 90 дней: никакое аудио не хранится дольше 90 дней. Запись анонимного посетителя удаляется целиком; у тенанта и у аккаунта остаются расшифровка и результаты, теряется только аудиофайл.',
-  'pb.storage.moved': 'Срок хранения перенесён во вкладку «Хранение»: одно число теперь охватывает все сохранённые записи, а не только анонимные.',
+  'pb.storage.moved': 'Срок хранения записей задаётся в разделе «По умолчанию», «Анализ и хранение»: одно число охватывает все сохранённые записи, а не только анонимные.',
 
   'pb.defrubric.heading': 'Рубрика по умолчанию',
   'pb.defrubric.desc': 'По ней оцениваются все тенанты и зарегистрированные аккаунты, у которых нет собственной рубрики.',

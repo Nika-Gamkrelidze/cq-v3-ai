@@ -4,8 +4,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  FULL_NAV, ancestorsOf, buildNav, featuresFor, hiddenAfter, hiddenOn, hiddenStore, hrefOf, isUnder,
-  navKeys, pageOf, restOf, searchNav, sessionSig, settleSteps, trailOf, urlSteps, withoutNodes,
+  CONTEXTS, FULL_NAV, MOVED, ancestorsOf, buildNav, contextFor, featuresFor, hiddenAfter, hiddenOn,
+  hiddenStore, hrefOf, isUnder, knownAddress, movedTo, navKeys, pageOf, restOf, searchNav, sectionOf,
+  sessionSig, settleSteps, trailOf, urlSteps, withoutNodes,
   type FeatureRow, type NavNode, type NavSection,
 } from '../nav.ts';
 import { takeUserMove, userMove } from '../useHashNav.ts';
@@ -17,7 +18,12 @@ import { takeUserMove, userMove } from '../useHashNav.ts';
    match, the language on screen outranks the other two. The second is bookkeeping a person
    cannot be trusted with: each page still keeps its own list of tabs (it decides which panels
    exist), the sidebar keeps a copy, and nothing but this file notices when one of them gains
-   a tab the other does not have. */
+   a tab the other does not have.
+
+   And a third since the map was rebuilt (2026-12-10): the SHAPE. A context, a group, a
+   screen, never a level more; a handful of groups and a handful of rows in each. The first
+   map mirrored the page files and grew to 45 rows and three levels for an operator, and
+   nothing failed while it did. */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = join(HERE, '..', '..', 'app');
@@ -40,11 +46,19 @@ async function dictionaries(): Promise<Record<'en' | 'ka' | 'ru', Record<string,
 }
 const DICT = await dictionaries();
 
+/** Every SCREEN of some sections (groups are headings, not places). */
 const ids = (sections: NavSection[]): string[] => {
   const out: string[] = [];
-  const visit = (n: NavNode) => { out.push(n.id); (n.children || []).forEach(visit); };
+  const visit = (n: NavNode) => { if (!n.group) out.push(n.id); (n.children || []).forEach(visit); };
   sections.forEach(s => s.nodes.forEach(visit));
   return out;
+};
+/** The rows a person sees under a group: its screens that have a row. */
+const rowsOf = (group: NavNode): NavNode[] => (group.children || []).filter(n => !n.hidden);
+const groupOf = (sections: NavSection[], name: string): NavNode => {
+  const hit = sections.flatMap(s => s.nodes).find(n => n.id === `g:${name}`);
+  assert.ok(hit, `no group ${name}`);
+  return hit!;
 };
 const find = (sections: NavSection[], id: string): NavNode | undefined => {
   let hit: NavNode | undefined;
@@ -100,18 +114,18 @@ test('buildNav: a workspace user has the workspace, without the AI providers row
   assert.ok(!ids(nav).some(id => isUnder(id, 'console') || isUnder(id, 'usage') || isUnder(id, 'noc')));
 });
 
-test('buildNav: the operator has every workspace tab and the platform pages', () => {
+test('buildNav: the operator has the platform, the workspace with its own screen, and the tools', () => {
   const nav = buildNav(OPERATOR);
-  assert.deepEqual(nav.map(s => s.id), ['workspace', 'platform', 'tools']);
-  assert.equal(nav[0].label, 'nav.kb');
-  for (const id of ['workspace/ai', 'console/bot', 'usage/prices', 'aicfg', 'noc/history']) {
+  assert.deepEqual(nav.map(s => s.id), ['platform', 'workspace', 'tools']);
+  assert.equal(nav[1].label, 'nav.ctx.workspace');
+  for (const id of ['workspace/ai', 'console/bot', 'usage/prices', 'aicfg', 'noc/history', 'noc/trends']) {
     assert.ok(ids(nav).includes(id), id);
   }
 });
 
 test('buildNav: a superadmin signed into a workspace is that workspace\'s user there', () => {
   const nav = buildNav({ admin: true, tenant: true, user: false });
-  assert.equal(nav[0].label, 'nav.workspace');
+  assert.equal(nav.find(s => s.id === 'workspace')!.label, 'nav.workspace');
   assert.ok(!ids(nav).includes('workspace/ai'));       // exactly as the page itself decides it
   assert.ok(ids(nav).includes('console/tenants'));     // the admin token still opens the console
 });
@@ -122,11 +136,18 @@ test('buildNav: a registered account has its own section', () => {
   assert.ok(ids(nav).includes('account/profile'));
 });
 
-test('withoutNodes: a hidden node goes with everything under it, and an emptied section goes too', () => {
+test('withoutNodes: a hidden node goes with everything under it; an emptied group and section go too', () => {
   const nav = withoutNodes(buildNav(OPERATOR), ['workspace/kb/ask', 'noc']);
   assert.ok(!ids(nav).includes('workspace/kb/ask'));
   assert.ok(ids(nav).includes('workspace/kb/import'));
   assert.ok(!ids(nav).some(id => isUnder(id, 'noc')));
+  // The three monitoring screens were the whole group: its heading goes with them.
+  assert.ok(!nav.flatMap(s => s.nodes).some(n => n.id === 'g:monitoring'));
+  assert.ok(nav.flatMap(s => s.nodes).some(n => n.id === 'g:customers'));
+  // `workspace/kb` is no screen, but everything addressed under it goes when a page says so.
+  const noKb = withoutNodes(buildNav(TENANT), ['workspace/kb']);
+  assert.ok(!ids(noKb).some(id => isUnder(id, 'workspace/kb')));
+  assert.ok(ids(noKb).includes('workspace/health'));
   const none = withoutNodes(buildNav(NOBODY), ['home', 'editor']);
   assert.deepEqual(none, []);
   // Nothing to hide: the same array comes back, so a memo downstream does not recompute.
@@ -134,24 +155,147 @@ test('withoutNodes: a hidden node goes with everything under it, and an emptied 
   assert.equal(withoutNodes(same, []), same);
 });
 
+/* ---------------- the shape: a context, a group, a screen ---------------- */
+
+test('a section holds groups, a group holds screens, and nothing is deeper than that', () => {
+  for (const section of FULL_NAV) {
+    for (const group of section.nodes) {
+      assert.equal(group.group, true, `${section.id}: ${group.id} is not a group`);
+      assert.ok(group.id.startsWith('g:') && group.icon, group.id);
+      assert.equal(group.words, undefined, `${group.id}: a heading has no search words`);
+      for (const screen of group.children || []) {
+        assert.ok(!screen.group && !screen.hidden, `${screen.id} must be a row`);
+        // Under a row: only screens with no row of their own. Never a third list.
+        for (const under of screen.children || []) {
+          assert.equal(under.hidden, true, `${under.id} would be a third level`);
+          assert.equal(under.children, undefined, under.id);
+        }
+      }
+    }
+  }
+});
+
+test('the list stays short: at most six groups a side, at most six rows a group', () => {
+  for (const section of FULL_NAV) {
+    assert.ok(section.nodes.length <= 6, `${section.id} has ${section.nodes.length} groups`);
+    for (const group of section.nodes) {
+      const rows = rowsOf(group).length;
+      assert.ok(rows >= 2 && rows <= 6, `${group.id} has ${rows} rows`);
+    }
+  }
+  // What an operator sees at once, on either side: about twenty rows, where there were 45.
+  for (const side of CONTEXTS) {
+    const nav = buildNav(OPERATOR).filter(s => s.id === side || s.id === 'tools');
+    const rows = nav.flatMap(s => s.nodes).reduce((sum, g) => sum + rowsOf(g).length, 0);
+    assert.ok(rows <= 22, `${side}: ${rows} rows`);
+  }
+});
+
+test('a screen is listed by what it is for, not by the page file that draws it', () => {
+  const nav = buildNav(OPERATOR);
+  // The review queue is a tab of the workspace page and a part of the knowledge base.
+  assert.ok(rowsOf(groupOf(nav, 'kb')).some(n => n.id === 'workspace/health'));
+  // The console's bot screens are one group; its AI screen sits with the page next door.
+  assert.deepEqual(rowsOf(groupOf(nav, 'bot')).map(n => n.id), ['console/defbot', 'console/bot']);
+  assert.deepEqual(rowsOf(groupOf(nav, 'ai')).map(n => n.id), ['console/ai', 'aicfg']);
+  // What is set up once starts folded; what is looked at every day does not.
+  assert.deepEqual(nav.flatMap(s => s.nodes).filter(g => g.folded).map(g => g.id), ['g:ai', 'g:bot', 'g:defaults']);
+});
+
+test('a screen with no row keeps its address, its trail and its place in the search', () => {
+  const nav = buildNav(OPERATOR);
+  assert.ok(ids(nav).includes('workspace/kb/chunks'));
+  assert.ok(!rowsOf(groupOf(nav, 'kb')).some(n => n.id === 'workspace/kb/chunks'));
+  assert.deepEqual(trailOf(nav, 'workspace/kb/chunks').map(c => c.label),
+    ['nav.ctx.workspace', 'tab.kb', 'kba.tab.documents', 'kba.chunks']);
+  // The row it sits under is the one to light.
+  assert.ok(ancestorsOf(nav, 'workspace/kb/chunks').includes('workspace/kb/documents'));
+  assert.equal(search(OPERATOR, 'chunks')[0], 'workspace/kb/chunks');
+  // The public page is one row; its four tabs are still screens.
+  assert.deepEqual(rowsOf(groupOf(nav, 'tools')).map(n => n.id), ['editor', 'home']);
+  assert.ok(ancestorsOf(nav, 'home/convert').includes('home'));
+});
+
+/* ---------------- two sides, one at a time ---------------- */
+
+test('contextFor: only a session with both sides has a switch', () => {
+  assert.equal(contextFor(buildNav(TENANT), 'workspace/analyze', null, null), null);
+  assert.equal(contextFor(buildNav(USER), 'account/tts', null, 'platform'), null);
+  assert.equal(contextFor(buildNav(NOBODY), 'home/tts', 'workspace', null), null);
+  assert.equal(contextFor(buildNav(OPERATOR), 'console/users', null, null), 'platform');
+});
+
+test('contextFor: the screen decides, a pick by hand wins until the next move, and the last side is kept elsewhere', () => {
+  const nav = buildNav(OPERATOR);
+  assert.equal(contextFor(nav, 'console/users', null, 'workspace'), 'platform');
+  assert.equal(contextFor(nav, 'usage/prices', null, null), 'platform');
+  assert.equal(contextFor(nav, 'noc/live', null, null), 'platform');
+  assert.equal(contextFor(nav, 'aicfg', null, null), 'platform');
+  assert.equal(contextFor(nav, 'workspace/kb/chunks', null, 'platform'), 'workspace');
+  // Flipped by hand, to look at the other side without leaving the screen.
+  assert.equal(contextFor(nav, 'console/users', 'workspace', 'platform'), 'workspace');
+  // A screen that is on neither side: the one last looked at, and the platform the first time.
+  assert.equal(contextFor(nav, 'editor', null, 'workspace'), 'workspace');
+  assert.equal(contextFor(nav, 'home/tts', null, null), 'platform');
+  assert.equal(contextFor(nav, 'editor', null, 'nonsense'), 'platform');
+  assert.equal(contextFor(nav, 'console/users', 'tools', null), 'platform');
+});
+
+test('sectionOf: the side a screen is listed on', () => {
+  const nav = buildNav(OPERATOR);
+  assert.equal(sectionOf(nav, 'console/anon'), 'platform');
+  assert.equal(sectionOf(nav, 'workspace/health'), 'workspace');
+  assert.equal(sectionOf(nav, 'home/stt'), 'tools');
+  assert.equal(sectionOf(nav, 'account/tts'), '');
+  assert.equal(sectionOf(nav, 'g:customers'), '');
+});
+
+/* ---------------- screens that moved ---------------- */
+
+test('MOVED: every old address leads to a screen that exists, and is no longer one itself', () => {
+  const all = ids(FULL_NAV);
+  for (const [old, now] of Object.entries(MOVED)) {
+    assert.ok(!all.includes(old), `${old} is still a screen`);
+    assert.ok(all.includes(now), `${old} leads to ${now}, which is not a screen`);
+    assert.equal(movedTo(old), now);
+    assert.equal(MOVED[now], undefined, `${old} leads to ${now}, which moved again`);
+  }
+  assert.equal(movedTo('console/users'), 'console/users');
+  assert.equal(hrefOf(movedTo('console/health')), '/noc#trends');
+});
+
+test('knownAddress: a screen, the start of one, or one that moved', () => {
+  assert.ok(knownAddress('console/users'));
+  assert.ok(knownAddress('workspace/kb'));            // no screen of its own, but the start of six
+  assert.ok(knownAddress('workspace/kb/overview'));   // moved
+  assert.ok(knownAddress('home'));
+  assert.ok(!knownAddress('console/nonsense'));
+  assert.ok(!knownAddress('usage/3f2b8c1e-0000-4000-8000-000000000000'));
+  assert.ok(!knownAddress('g:customers'));
+  assert.ok(!knownAddress('workspace/kbx'));
+});
+
 /* ---------------- where you are ---------------- */
 
-test('trailOf: the section, then every node down to the screen', () => {
+test('trailOf: the side, the group, then the screen', () => {
   const nav = buildNav(OPERATOR);
   assert.deepEqual(trailOf(nav, 'workspace/kb/import').map(c => c.label),
-    ['nav.kb', 'tab.kb', 'kba.tab.import']);
+    ['nav.ctx.workspace', 'tab.kb', 'kba.tab.import']);
   assert.deepEqual(trailOf(nav, 'console/users').map(c => c.label),
-    ['nav.sec.platform', 'nav.console', 'pb.users']);
+    ['nav.sec.platform', 'nav.g.customers', 'pb.users']);
+  assert.deepEqual(trailOf(nav, 'workspace/health').map(c => c.label),
+    ['nav.ctx.workspace', 'tab.kb', 'cur.tab']);
   assert.deepEqual(trailOf(nav, 'nowhere'), []);
   // A screen the session does not have is nowhere, not a broken trail.
   assert.deepEqual(trailOf(buildNav(TENANT), 'console/users'), []);
 });
 
-test('ancestorsOf: the groups that must be open for the screen to be on show', () => {
+test('ancestorsOf: the group a screen is listed in', () => {
   const nav = buildNav(OPERATOR);
-  assert.deepEqual(ancestorsOf(nav, 'workspace/kb/import'), ['workspace/kb']);
-  assert.deepEqual(ancestorsOf(nav, 'console/users'), ['console']);
-  assert.deepEqual(ancestorsOf(nav, 'workspace/rubric'), []);
+  assert.deepEqual(ancestorsOf(nav, 'workspace/kb/import'), ['g:kb']);
+  assert.deepEqual(ancestorsOf(nav, 'console/users'), ['g:customers']);
+  assert.deepEqual(ancestorsOf(nav, 'workspace/rubric'), ['g:settings']);
+  assert.deepEqual(ancestorsOf(nav, 'workspace/kb/chunks'), ['g:kb', 'workspace/kb/documents']);
   assert.deepEqual(ancestorsOf(nav, 'nowhere'), []);
 });
 
@@ -196,13 +340,14 @@ test('searchNav: a name outranks a feature word', () => {
 
 test('searchNav: every word has to match, so a second word narrows', () => {
   const one = search(OPERATOR, 'history');
-  const two = search(OPERATOR, 'noc history');
+  const two = search(OPERATOR, 'status history');
   assert.equal(two[0], 'noc/history');
   // Never wider: whatever two words find, the first word alone found too.
   assert.ok(two.every(id => one.includes(id)));
   assert.ok(two.length < one.length);
-  assert.equal(search(OPERATOR, 'console users')[0], 'console/users');
-  assert.deepEqual(search(OPERATOR, 'console zzzz'), []);
+  // The names above a screen count: its group narrows it.
+  assert.equal(search(OPERATOR, 'customers users')[0], 'console/users');
+  assert.deepEqual(search(OPERATOR, 'customers zzzz'), []);
 });
 
 test('searchNav: nothing typed, nothing found', () => {
@@ -233,10 +378,24 @@ test('searchNav: the other languages are searched too, whatever is on screen', (
   assert.ok(['workspace/history', 'noc/history'].includes(search(OPERATOR, 'ისტორია', 'ka')[0]));
 });
 
-test('searchNav: a result says what it sits under', () => {
-  const [hit] = searchNav(buildNav(OPERATOR), 'duplicates', [DICT.en]);
-  assert.equal(hit.node.id, 'workspace/kb/duplicates');
-  assert.deepEqual(hit.trail, ['nav.kb', 'tab.kb']);
+test('searchNav: a result says what it sits under, and a group is never a result', () => {
+  const [hit] = searchNav(buildNav(OPERATOR), 'maintenance', [DICT.en]);
+  assert.equal(hit.node.id, 'workspace/kb/maint');
+  assert.deepEqual(hit.trail, ['nav.ctx.workspace', 'tab.kb']);
+  // "Customers" is a heading: it finds the screens under it, never itself.
+  const hits = searchNav(buildNav(OPERATOR), 'customers', [DICT.en]);
+  assert.ok(hits.length >= 3);
+  assert.ok(hits.every(h => !h.node.group && !h.node.id.startsWith('g:')));
+});
+
+test('searchNav: a screen that was folded into another is found by its old name', () => {
+  assert.equal(search(OPERATOR, 'duplicates')[0], 'workspace/kb/maint');
+  assert.equal(search(OPERATOR, 'voices')[0], 'console/ai');
+  assert.equal(search(OPERATOR, 'embeddings')[0], 'console/ai');
+  assert.equal(search(OPERATOR, 'storage')[0], 'console/analysis');
+  assert.equal(search(OPERATOR, 'health')[0], 'noc/trends');
+  assert.equal(search(OPERATOR, 'дубликаты', 'ru')[0], 'workspace/kb/maint');
+  assert.equal(search(OPERATOR, 'ხმები', 'ka')[0], 'console/ai');
 });
 
 test('searchNav: the list is capped', () => {
@@ -286,7 +445,7 @@ test('searchNav: a feature is found by its own name, with the screen it is on', 
   const [hit] = searchNav(nav, 'kill switch', [FX_EN], 12, FX);
   assert.equal(hit.feature?.label, 'fx.kill');
   assert.equal(hit.node.id, 'console/bot');                       // the screen to open
-  assert.deepEqual(hit.trail, ['nav.sec.platform', 'nav.console', 'adm.bot']);
+  assert.deepEqual(hit.trail, ['nav.sec.platform', 'nav.g.bot', 'adm.bot']);
   // The screen itself, found by its feature words, is still in the list, after the feature.
   assert.deepEqual(found(OPERATOR, 'kill switch').slice(0, 2), ['console/bot > fx.kill', 'console/bot']);
 });
@@ -304,10 +463,10 @@ test('searchNav: screens by name, then features by name, then screens by what is
 });
 
 test('searchNav: a feature is not listed for the name of its screen alone', () => {
-  assert.ok(found(OPERATOR, 'console').every(id => !id.includes(' > ')));
+  assert.ok(found(OPERATOR, 'platform').every(id => !id.includes(' > ')));
   assert.ok(found(OPERATOR, 'bot control').every(id => !id.includes(' > ')));
-  // But the screen's name narrows a search for the feature.
-  assert.equal(found(OPERATOR, 'console kill')[0], 'console/bot > fx.kill');
+  // But the names above the feature narrow a search for it.
+  assert.equal(found(OPERATOR, 'platform kill')[0], 'console/bot > fx.kill');
   assert.deepEqual(found(OPERATOR, 'usage kill'), []);
 });
 
@@ -448,7 +607,7 @@ test('settleSteps: Back onto an entry with no fragment names it; a page load is 
     [{ how: 'replace', url: '/console#users' }]);
   assert.deepEqual(settleSteps(at('/console'), 'console/tenants', true), []);
   assert.deepEqual(settleSteps(at('/'), 'home/tts', true), []);
-  assert.deepEqual(settleSteps(at('/workspace?tenant=abc'), 'workspace/kb/overview', true), []);
+  assert.deepEqual(settleSteps(at('/workspace?tenant=abc'), 'workspace/kb/documents', true), []);
 });
 
 test('settleSteps: the address is right, or the fragment is nobody\'s screen: nothing', () => {
@@ -496,7 +655,7 @@ test('hidden rows: what one page learned is left out on every page', () => {
   // And it is what takes the row out of the tree there.
   const tree = withoutNodes(buildNav(TENANT), hiddenOn(store, 'home', undefined));
   assert.ok(!ids(tree).includes('workspace/kb/ask'));
-  assert.ok(ids(tree).includes('workspace/kb/overview'));
+  assert.ok(ids(tree).includes('workspace/kb/documents'));
 });
 
 test('hidden rows: a page that does not know yet keeps what it said last; what it says now wins', () => {
@@ -575,43 +734,64 @@ function entries(file: string): { key: string; icon: string; label: string }[] {
   const re = /\{\s*(?:key|name):\s*'([\w-]+)'(?:\s+as const)?,(?:\s*icon:\s*'([^']+)',)?\s*(?:label|key):\s*'([\w.]+)'/g;
   return [...src.matchAll(re)].map(m => ({ key: m[1], icon: m[2] || '', label: m[3] }));
 }
-const kids = (id: string) => (find(FULL_NAV, id)?.children || []).map(n => ({ key: n.id.slice(id.length + 1), label: n.label }));
+/** The map's screens of one page, as the page lists them: the part after `prefix`, and the name. */
+const screensOf = (prefix: string, deep = false) => {
+  const out: { key: string; label: string }[] = [];
+  const visit = (n: NavNode) => {
+    const rest = n.id.startsWith(prefix) ? n.id.slice(prefix.length) : '';
+    if (!n.group && rest && (deep || !rest.includes('/'))) out.push({ key: rest, label: n.label });
+    (n.children || []).forEach(visit);
+  };
+  FULL_NAV.forEach(s => s.nodes.forEach(visit));
+  return out;
+};
 const plain = (list: { key: string; label: string }[]) => list.map(x => ({ key: x.key, label: x.label }));
+/** The same screens, whatever order each side lists them in: the sidebar's order is by group. */
+const sorted = (list: { key: string; label: string }[]) =>
+  plain(list).sort((a, b) => a.key.localeCompare(b.key));
 
-test('the console page and the sidebar list the same tabs, in the same order', () => {
+test('the console page and the sidebar list the same screens', () => {
   const page = entries('console/page.tsx');
-  assert.ok(page.length >= 10, 'could not read the console page\'s TABS');
-  assert.deepEqual(plain(page), kids('console'));
+  assert.ok(page.length >= 8, 'could not read the console page\'s TABS');
+  assert.deepEqual(sorted(page), sorted(screensOf('console/')));
 });
 
-test('the usage page and the sidebar list the same views', () => {
+test('the usage page and the sidebar list the same views, in the same order', () => {
   const page = entries('usage/page.tsx');
   assert.ok(page.length >= 4, 'could not read the usage page\'s TABS');
-  assert.deepEqual(plain(page), kids('usage'));
+  assert.deepEqual(plain(page), screensOf('usage/'));
 });
 
-test('the workspace page and the sidebar list the same tabs, with the same icons', () => {
+test('the workspace page and the sidebar list the same tabs', () => {
   const page = entries('workspace/page.tsx');
   assert.ok(page.length >= 10, 'could not read the workspace page\'s TABS');
-  const section = FULL_NAV.find(s => s.id === 'workspace')!;
-  assert.deepEqual(page, section.nodes.map(n => ({ key: n.id.slice('workspace/'.length), icon: n.icon || '', label: n.label })));
+  // The knowledge base tab is not a screen: its sections are (the next test).
+  assert.deepEqual(sorted(page.filter(x => x.key !== 'kb')), sorted(screensOf('workspace/')));
+  assert.ok(page.some(x => x.key === 'kb'));
 });
 
 test('the knowledge base and the sidebar list the same sections', () => {
   const page = entries('workspace/KbTab.tsx');
-  assert.ok(page.length >= 8, 'could not read KbTab\'s KB_SECTIONS');
-  assert.deepEqual(plain(page), kids('workspace/kb'));
+  assert.ok(page.length >= 5, 'could not read KbTab\'s KB_SECTIONS');
+  assert.deepEqual(sorted(page), sorted(screensOf('workspace/kb/', true)));
 });
 
-test('the account page and the sidebar list the same screens, with the same icons', () => {
+test('the account page and the sidebar list the same screens, in the same order', () => {
   const page = entries('account/page.tsx');
   assert.ok(page.length >= 5, 'could not read the account page\'s TABS');
-  const section = FULL_NAV.find(s => s.id === 'account')!;
-  assert.deepEqual(page, section.nodes.map(n => ({ key: n.id.slice('account/'.length), icon: n.icon || '', label: n.label })));
+  assert.deepEqual(plain(page), screensOf('account/'));
 });
 
 test('the public page and the sidebar list the same tabs', () => {
   const page = entries('page.tsx');
   assert.ok(page.length >= 4, 'could not read the public page\'s tabs');
-  assert.deepEqual(plain(page), kids('home'));
+  assert.deepEqual(plain(page), screensOf('home/'));
+});
+
+test('the monitoring page shows every screen the sidebar lists for it', () => {
+  const src = readFileSync(join(APP, 'noc', 'page.tsx'), 'utf8');
+  const modes = /const MODES: readonly Mode\[\] = \[([^\]]+)\]/.exec(src);
+  assert.ok(modes, 'could not read the monitoring page\'s MODES');
+  const page = modes![1].split(',').map(x => x.trim().replace(/'/g, '')).filter(Boolean);
+  assert.deepEqual(page.sort(), screensOf('noc/').map(x => x.key).sort());
 });

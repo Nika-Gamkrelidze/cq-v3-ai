@@ -102,10 +102,11 @@ export default function PublicPage() {
 
   const panel = (name: TabName) => (name === tab ? 'panel active' : 'panel');
 
-  /* TWO FRAMES, ONE PAGE. A visitor sees the top bar and the strip of tabs below, as always.
-     Anyone signed in sees the sidebar (`components/Shell.tsx`), where these same tabs are rows
-     under "Public app"; the strip is then not painted (`.page-tabs`, globals.css), so there is
-     one way to switch and not two. `/#<tab>` is how the sidebar opens a tab from another page. */
+  /* TWO FRAMES, ONE PAGE. A visitor sees the top bar, anyone signed in the sidebar
+     (`components/Shell.tsx`), and both see the strip of tabs below. The sidebar lists this
+     page as ONE row, "Public app": a signed-in person comes here to see what visitors see,
+     and four rows for that were four too many (lib/nav.ts). The tabs are still screens with
+     addresses: `/#<tab>` opens one, from the search box or from a link. */
   /* The converter's row is taken out once the server has said it has none, on this page and
      (the frame remembers it for the session) on every other. Until then nothing is said:
      "it is there" is only this page's assumption, and saying it would put the row back for a
@@ -144,7 +145,7 @@ export default function PublicPage() {
           <h1 style={{ margin: 0, fontSize: 'clamp(24px,4vw,32px)' }}>{t('hero.title')}</h1>
         </div>
 
-        <div className="tabs page-tabs">
+        <div className="tabs">
           {tabs.map(x => (
             <div
               key={x.name}
