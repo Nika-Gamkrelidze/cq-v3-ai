@@ -32,8 +32,9 @@ import { Select } from '@/components/ui/Select';
 import { toast } from '@/components/ui/Toast';
 import type { WorkbenchHandle } from '@/components/Workbench';
 import { restOf } from '@/lib/nav';
+import { userMove } from '@/lib/useHashNav';
 import {
-  ApiError, apiGet, apiMessage, apiSend, getActingTenant, readSession, setActingTenant,
+  ApiError, apiGet, apiMessage, apiSend, getActingTenant, readSession, sessionChanged, setActingTenant,
 } from '@/lib/session';
 import { useI18n } from '@/lib/useI18n';
 import { AiTab } from './AiTab';
@@ -159,6 +160,7 @@ export default function WorkspacePage() {
 
   const sessionExpired = useCallback(() => {
     try { sessionStorage.removeItem('cq_tenant_token'); } catch { /* private mode */ }
+    sessionChanged();     // the sidebar goes with the session (components/Shell.tsx)
     setBoot('gate');
     setNotice(t('session.expired'));
     document.title = 'CommuniQ — ' + t('login.heading');
@@ -246,13 +248,18 @@ export default function WorkspacePage() {
         .then(me => {
           setNotice(null);
           if (me.kind === 'tenant') enter(me.client, me.role);
-          else { try { sessionStorage.removeItem('cq_tenant_token'); } catch { /* */ } setBoot('gate'); }
+          else {
+            try { sessionStorage.removeItem('cq_tenant_token'); } catch { /* */ }
+            sessionChanged();
+            setBoot('gate');
+          }
         })
         .catch((e: unknown) => {
           setNotice(null);
           const status = e instanceof ApiError ? e.status : 0;
           if (status === 401 || status === 403) {
             try { sessionStorage.removeItem('cq_tenant_token'); } catch { /* */ }
+            sessionChanged();
             setBoot('gate');
             return;
           }
@@ -276,6 +283,7 @@ export default function WorkspacePage() {
         .then(me => {
           if (me && me.kind === 'superadmin') return enterAsOperator();
           try { sessionStorage.removeItem('cq_admin_token'); } catch { /* */ }
+          sessionChanged();
           setBoot('gate');
           return undefined;
         })
@@ -303,6 +311,7 @@ export default function WorkspacePage() {
       return;
     }
     try { sessionStorage.setItem('cq_tenant_token', d.token); } catch { /* private mode */ }
+    sessionChanged();
     enter(d.client, d.role);
     toast(t('toast.welcome') + (d.client ? ', ' + d.client.name : ''), 'ok');
   }, [enter, t]);
@@ -315,7 +324,9 @@ export default function WorkspacePage() {
     if (!operator && TABS.some(x => x.key === tab && x.operatorOnly)) setTab('kb');
   }, [operator, tab]);
 
-  const showTab = useCallback((next: TabName) => { setTab(next); }, []);
+  /** For the buttons inside the panels ("open the knowledge base"). A person's move: the frame
+      gives it a history entry of its own (`userMove`, lib/useHashNav.ts). */
+  const showTab = useCallback((next: TabName) => { userMove(); setTab(next); }, []);
 
   /* The workbench's "edit the rubric" and "edit the forms" are <a href="/workspace#rubric">
      and `#crm` inside components this page does not own, so the hash is the contract. Handled
@@ -339,13 +350,18 @@ export default function WorkspacePage() {
   }, [showScreen]);
 
   /* EVERY link to a tab of this page, not just the rubric's. `hashchange` cannot be the only
-     handler for the rest of them: it fires when the fragment CHANGES, and nothing here ever
-     writes the hash back, so the second click on `/workspace#crm` — the URL the first click
-     already left in the bar — does nothing at all. The same click is also a full document load
-     for an operator who arrived at `/workspace?tenant=<uuid>`, because the target differs from
-     the current URL outside the fragment, and reloading the SPA abandons the recording loaded
-     in the workbench. A path is matched before the hash so a `#crm` on some other page stays a
-     navigation. */
+     handler for the rest of them: it fires when the fragment CHANGES, so a click on a link to
+     the fragment that is already in the bar does nothing at all (a fragment for the KB tab
+     names a section too, `#kb/overview`, so a plain `#kb` link is rarely that, but `#crm`
+     is). The same click is also a full document load for an operator who arrived at
+     `/workspace?tenant=<uuid>`, because the target differs from the current URL outside the
+     fragment, and reloading the SPA abandons the recording loaded in the workbench. A path is
+     matched before the hash so a `#crm` on some other page stays a navigation.
+
+     The page does not write the address here. The frame does, from the screen that ends up
+     showing (`components/Shell.tsx`); `userMove` tells it this was a person's click, so the
+     screen gets a history entry and Back returns to the one they left, through the
+     `hashchange` listener above. */
   const onAppClick = useCallback((e: React.MouseEvent) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;   // a new tab or window, not this one
     const href = (e.target as HTMLElement).closest?.('a[href]')?.getAttribute('href') || '';
@@ -355,14 +371,17 @@ export default function WorkspacePage() {
     if (path && path !== '/workspace' && path !== location.pathname) return;
     if (!parseScreen(href.slice(cut + 1))) return;
     e.preventDefault();
+    userMove();
     showScreen(href.slice(cut + 1));
   }, [showScreen]);
 
   const openRecording = useCallback((id: string) => {
+    userMove();
     setTab('analyze');
     wbRef.current?.open(id);
   }, []);
   const openSummary = useCallback((id: string) => {
+    userMove();
     setTab('analyze');
     wbRef.current?.openSummary(id);
   }, []);
@@ -387,7 +406,7 @@ export default function WorkspacePage() {
 
   if (boot !== 'app') {
     return (
-      <Shell key="out" tag="Tenant" page="workspace">
+      <Shell tag="Tenant" page="workspace">
         <main className="console">
           <Gate frozen={boot === 'checking'} notice={notice} onLogin={login} />
         </main>
@@ -414,12 +433,11 @@ export default function WorkspacePage() {
   ) : null;
 
   return (
-    /* The `key` is what replaces `CQ.refreshNav()`: signing in here does not reload the page,
-       and the shell reads the session once, on mount. Changing the key remounts it so the
-       navigation follows the session, without reaching into a component this page does not
-       own. Only the TAG differs by mode; the tree is derived from the session. */
+    /* Signing in here does not reload the page. The shell follows the session by itself (it
+       hears `sessionChanged()` and reads it again after every render), so it is the SAME
+       shell before and after the gate: no `key`, and what was typed in its search box stays.
+       Only the TAG differs by mode; the tree is derived from the session. */
     <Shell
-      key={operator ? 'operator' : 'tenant'}
       tag={operator ? 'Console' : 'Tenant'}
       page="workspace"
       active={tab === 'kb' ? `workspace/kb/${kbSec}` : `workspace/${tab}`}

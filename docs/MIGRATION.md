@@ -164,7 +164,9 @@ This is a decision, not a break of the "faithful first" rule, so do not restore 
 strips. What the rule still protects: panels stay mounted when the sidebar switches a tab
 (`onNavigate` only sets the page's own state), a visitor with no session still gets the top
 bar, and every deep link the legacy pages honoured still works (`/workspace#rubric`,
-`?tenant=`, `/usage#<uuid>`, `/console?tab=`, `/ai-config#<client_id>`).
+`?tenant=`, `/usage#<uuid>`, `/console?tab=`, `/ai-config#<client_id>`). The address now
+also follows the screen (`/console#users`), which the legacy tabs never did: `Shell` writes
+the fragment, the pages only read it.
 
 ## Migration-specific hazards
 

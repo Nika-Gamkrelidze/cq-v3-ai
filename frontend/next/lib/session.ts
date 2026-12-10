@@ -43,6 +43,17 @@ export function readSession(): Session {
   return { admin, tenant, user, role };
 }
 
+/** Fired on `window` when a token of this tab was stored or dropped WITHOUT a page load: a
+    sign-in at a gate, a session the server refused. The frame (`components/Shell.tsx`) reads
+    the session again when it hears it, so the sidebar never stands beside a sign-in form.
+    The tokens are written in several places (here, `app/account/token.ts`, the workspace
+    page); whoever writes one says so with `sessionChanged()`. */
+export const SESSION_EVENT = 'cq:session';
+
+export function sessionChanged(): void {
+  try { window.dispatchEvent(new Event(SESSION_EVENT)); } catch { /* not in a browser */ }
+}
+
 export function signOut(): void {
   try {
     sessionStorage.removeItem('cq_admin_token');
@@ -53,6 +64,7 @@ export function signOut(): void {
   // beside — and leaving it behind would point the NEXT person to sign in here at somebody
   // else's workspace. Outside the try above so a throwing store cannot skip it.
   setActingTenant(null);
+  sessionChanged();
 }
 
 /* ---------------- where the API lives ----------------
@@ -384,6 +396,11 @@ export class ApiError extends Error {
       validation refusal that lists every problem with its path (`{message, errors}`), or the
       fields to mark (`{message, fields}`). `detail` above still carries its `message`. */
   readonly body?: unknown;
+  /** A refusal the server explained with a machine code beside its sentence, and the numbers
+      it came with (`{detail, code, limit_minutes: 5, seconds: 754}`: a visitor's limit). A
+      page that knows the code says it in the reader's language; `detail` is still the
+      server's own English sentence for every page that does not. */
+  readonly refusal?: { code: string; numbers: Record<string, number> };
 
   constructor(init: {
     status: number;
@@ -391,6 +408,7 @@ export class ApiError extends Error {
     i18nKey: string;
     vars?: Record<string, string | number>;
     body?: unknown;
+    refusal?: { code: string; numbers: Record<string, number> };
   }) {
     /* `message` is the DEVELOPER-facing fallback — a console line, a stack trace, and the
        `e.message` that `/usage` and `/ai-config` already render. It is deliberately not the
@@ -403,6 +421,7 @@ export class ApiError extends Error {
     this.i18nKey = init.i18nKey;
     this.vars = init.vars;
     this.body = init.body;
+    this.refusal = init.refusal;
   }
 }
 
@@ -452,7 +471,20 @@ async function errorFrom(r: Response): Promise<ApiError> {
   return new ApiError({
     status: r.status, detail, ...keyForStatus(r.status),
     body: raw && typeof raw === 'object' ? raw : undefined,
+    refusal: refusalOf(data),
   });
+}
+
+/** The machine code of a refusal and the numbers sent beside it, when the body has a `code`. */
+function refusalOf(data: unknown): { code: string; numbers: Record<string, number> } | undefined {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
+  const top = data as Record<string, unknown>;
+  if (typeof top.code !== 'string' || !top.code) return undefined;
+  const numbers: Record<string, number> = {};
+  for (const [k, v] of Object.entries(top)) {
+    if (typeof v === 'number' && Number.isFinite(v)) numbers[k] = v;
+  }
+  return { code: top.code, numbers };
 }
 
 /** Parse a body as JSON, or `null` if it is not JSON at all (an nginx HTML error page). */

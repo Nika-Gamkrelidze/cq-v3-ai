@@ -12,9 +12,10 @@ Three questions the console could not answer before this module:
   * "Where does this account sign in from?"  `user_logins`, one row per sign-up and sign-in.
 
 ADDRESSES ARE PERSONAL DATA. `purge_ips` erases them after `IP_KEEP_DAYS` (90, the owner's
-decision): from usage rows, recordings, TTS requests, accounts, the sign-in history and the
-per-address day counters. Tokens and cost stay, so the totals stay true. An operator's rule
-is not a visitor's trace and is kept until the operator removes it.
+decision): from usage rows, recordings, TTS requests, the converter's batch rows, accounts,
+the sign-in history and the per-address day counters. Tokens and cost stay, so the totals
+stay true. An operator's rule is not a visitor's trace and is kept until the operator
+removes it.
 
 Everything here is superadmin-only at the router (`routers/visitors_admin.py`) except the three
 functions `limits` calls (`rule_for`, `spend_today`, `spend_today_all`), which only read.
@@ -36,6 +37,8 @@ IP_KEEP_DAYS = 90
 # THIS visitor use", and "may they use it at all" is `blocked`.
 RULE_LIMIT_KEYS = ("max_analyses_per_day", "max_tts_per_day", "max_conversions_per_day",
                    "max_audio_mb", "max_tokens_per_day", "max_usd_per_day",
+                   # The longest recording the address may upload (services/upload_limits.py).
+                   "max_audio_minutes",
                    # What the address may turn into speech (services/speech_limits.py).
                    "max_tts_chars", "max_tts_seconds", "max_tts_chars_per_day",
                    "max_tts_minutes_per_day")
@@ -358,7 +361,12 @@ async def logins_of(user_id: str, limit: int = 100) -> list[dict]:
 
 async def user_spend(user_ids: list, days=DEFAULT_PERIOD) -> dict[str, dict]:
     """`{user_id: {calls, tokens, cost_usd, unpriced_calls, last_call_at}}` over the last
-    `days`, one query for any number of accounts. An account with no call is simply absent."""
+    `days`, one query for any number of accounts. An account with no call is simply absent.
+
+    The literal `LIKE 'user:%'` repeats what the array already says, on purpose: it is the
+    predicate of the partial index `idx_llm_usage_user_actor` (db/visitors.sql), and the
+    planner uses a partial index only when the query states its predicate; `= ANY($1)` alone
+    does not, and the Users tab would scan every usage row of the period."""
     ids = [str(u) for u in user_ids]
     if not ids:
         return {}
@@ -372,7 +380,8 @@ async def user_spend(user_ids: list, days=DEFAULT_PERIOD) -> dict[str, dict]:
                    COUNT(*) FILTER (WHERE u.cost_usd IS NULL)::bigint AS unpriced_calls,
                    MAX(u.created_at) AS last_call_at
               FROM llm_usage u
-             WHERE u.actor = ANY($1::text[]) AND u.created_at >= $2
+             WHERE u.actor = ANY($1::text[]) AND u.actor LIKE 'user:%'
+               AND u.created_at >= $2
              GROUP BY u.actor""", [f"user:{i}" for i in ids], start)
     return {r["actor"][len("user:"):]: {k: r[k] for k in ("calls", "tokens", "cost_usd",
                                                            "unpriced_calls", "last_call_at")}
@@ -381,9 +390,12 @@ async def user_spend(user_ids: list, days=DEFAULT_PERIOD) -> dict[str, dict]:
 
 # ---- the 90-day erase --------------------------------------------------------
 async def purge_ips(days: int = IP_KEEP_DAYS) -> dict:
-    """Erase addresses older than `days` everywhere a request leaves one. Tokens, cost and the
-    rows themselves stay (the sign-in history and the per-address day counters ARE the address,
-    so those rows go). Run by the worker's `retention_purge`; safe to run any number of times."""
+    """Erase addresses older than `days` everywhere a request leaves one: usage rows,
+    recordings, TTS requests and the converter's batch rows (address and `anon_key`, which
+    for a visitor is the address), accounts, the sign-in history, the per-address day
+    counters and sign-up counters. Tokens, cost and the rows themselves stay (the sign-in
+    history and the per-address counters ARE the address, so those rows go). Run by the
+    worker's `retention_purge`; safe to run any number of times."""
     cutoff = datetime.now(timezone.utc) - timedelta(days=max(int(days), 1))
     out: dict[str, int] = {}
 
@@ -407,6 +419,10 @@ async def purge_ips(days: int = IP_KEEP_DAYS) -> dict:
                                "WHERE anon_key IS NOT NULL AND created_at < $1"),
             ("tts_keys", "UPDATE tts_requests SET anon_key = NULL "
                          "WHERE anon_key IS NOT NULL AND created_at < $1"),
+            # The converter's History row of a visitor's batch (routers/convert.py). The ZIP
+            # itself is gone within hours; the row, and the address in it, stayed for good.
+            ("convert_keys", "UPDATE convert_batches SET anon_key = NULL "
+                             "WHERE anon_key IS NOT NULL AND created_at < $1"),
             ("logins", "DELETE FROM user_logins WHERE at < $1"),
             ("signup_ips", "UPDATE app_users SET signup_ip = NULL "
                            "WHERE signup_ip IS NOT NULL AND created_at < $1"),

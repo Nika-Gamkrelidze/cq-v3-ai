@@ -18,10 +18,12 @@ row; anonymous/superadmin -> the public row) rather than taking a scope paramete
 can never read or spend someone else's configuration by passing the wrong flag.
 """
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..db import pool
-from ..services import analysis, limits, sentiment, sentiment_config, settings_store, voice
+from ..services import (analysis, anon_gate, limits, sentiment, sentiment_config,
+                        settings_store, upload_limits, voice)
 from ..services import transcription as transcription_svc
 from ..services.auth import Principal, client_ip, resolve_principal
 # The one "who owns this row" rule (see its docstring): a registered user calling this public
@@ -149,6 +151,14 @@ async def standalone_sentiment(request: Request, file: UploadFile = File(...),
     Metered on the same `analyses` daily bucket as /transcribe and /analyze: it is a third
     way to spend the same underlying STT budget, not a separate allowance.
     """
+    # One metered request at a time per anonymous address (services/anon_gate.py): held
+    # from the first check until this request's usage rows are written. Nobody else waits.
+    async with anon_gate.turn(principal):
+        return await _standalone_sentiment(request, file, transcription, principal)
+
+
+async def _standalone_sentiment(request: Request, file: UploadFile, transcription: str | None,
+                                principal: Principal):
     stt_settings = await transcription_svc.resolve(
         principal.client_id, transcription_svc.parse_override(transcription))
     audio = await file.read()
@@ -163,6 +173,12 @@ async def standalone_sentiment(request: Request, file: UploadFile = File(...),
             status_code=403,
             detail="Sentiment analysis is disabled for this workspace." if principal.is_tenant
             else "Sentiment analysis is currently disabled.")
+
+    # How long a recording an anonymous visitor may upload (services/upload_limits.py). Asked
+    # BEFORE the day's unit is reserved, so a refused file costs the visitor nothing.
+    refusal = await upload_limits.check(principal, audio, file.filename, file.content_type)
+    if refusal:
+        return JSONResponse(status_code=refusal["status"], content=refusal["body"])
 
     await limits.reserve(principal, "analyses", len(audio))
     cfg = await settings_store.get_effective()

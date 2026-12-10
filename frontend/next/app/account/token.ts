@@ -10,6 +10,8 @@
    Every accessor is guarded: a browser in private mode throws on `sessionStorage`, and a page
    that cannot remember a token must still work for the length of one visit. */
 
+import { sessionChanged } from '@/lib/session';
+
 const KEY = 'cq_user_token';
 
 export function readUserToken(): string {
@@ -18,10 +20,12 @@ export function readUserToken(): string {
 
 export function storeUserToken(token: string): void {
   try { sessionStorage.setItem(KEY, token); } catch { /* private mode: this visit only */ }
+  sessionChanged();     // the frame around the page follows (components/Shell.tsx)
 }
 
 export function dropUserToken(): void {
   try { sessionStorage.removeItem(KEY); } catch { /* nothing to clear */ }
+  sessionChanged();
 }
 
 /** Where a workspace or operator credential that signed in HERE puts its token, so the page
@@ -29,4 +33,5 @@ export function dropUserToken(): void {
 export function storeForeignToken(scope: 'admin' | 'tenant', token: string): void {
   try { sessionStorage.setItem(scope === 'admin' ? 'cq_admin_token' : 'cq_tenant_token', token); }
   catch { /* private mode: the destination page will ask again */ }
+  sessionChanged();
 }

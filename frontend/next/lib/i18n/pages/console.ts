@@ -389,6 +389,8 @@ export const en: Dict = {
   /* Anonymous spend limits, the visitors list with the rule for one IP address (vst.*), and
      an account's addresses, spend and sign-in history. Added 2026-12-10. */
   'adm.count.hint': 'These limits are per visitor (one IP address) per day. 0 means no limit. The day starts at midnight UTC.',
+  'adm.maxaudiominutes': 'Max recording length (minutes)',
+  'adm.audiolength.hint': 'The recording length is for one uploaded file. 0 means no limit. A longer recording is refused before it is sent for transcription, so it uses up no analysis and no tokens. While the limit is on, a file whose length cannot be read is refused too. The audio converter is not limited by length.',
   'adm.spend.heading': 'Spend limits',
   'adm.maxtokens': 'Max tokens / day',
   'adm.maxusd': 'Max cost / day ($)',
@@ -840,6 +842,8 @@ export const ka: Dict = {
   /* ანონიმური ხარჯის ლიმიტები, ვიზიტორების სია და წესი ერთი IP მისამართისთვის (vst.*),
      ანგარიშის მისამართები, ხარჯი და შესვლების ისტორია. დაემატა 2026-12-10. */
   'adm.count.hint': 'ეს ლიმიტები ითვლება თითო ვიზიტორზე (ერთ IP მისამართზე) დღეში. 0 ნიშნავს, რომ ლიმიტი არ არის. დღე იწყება შუაღამისას UTC დროით.',
+  'adm.maxaudiominutes': 'ჩანაწერის მაქს. ხანგრძლივობა (წუთი)',
+  'adm.audiolength.hint': 'ჩანაწერის ხანგრძლივობის ლიმიტი ეხება ერთ ატვირთულ ფაილს. 0 ნიშნავს, რომ ლიმიტი არ არის. უფრო გრძელი ჩანაწერი არ მიიღება და ტრანსკრიფციაზე არ იგზავნება, ამიტომ არც დღის ანალიზი იხარჯება და არც ტოკენები. როცა ლიმიტი ჩართულია, არც ის ფაილი მიიღება, რომლის ხანგრძლივობაც ვერ იკითხება. აუდიო კონვერტერს ეს ლიმიტი არ ეხება.',
   'adm.spend.heading': 'ხარჯის ლიმიტები',
   'adm.maxtokens': 'მაქს. ტოკენი / დღე',
   'adm.maxusd': 'მაქს. ღირებულება / დღე ($)',
@@ -1291,6 +1295,8 @@ export const ru: Dict = {
   /* Лимиты расходов анонимных посетителей, список посетителей и правило для одного
      IP-адреса (vst.*), адреса, расход и история входов аккаунта. Добавлено 2026-12-10. */
   'adm.count.hint': 'Эти лимиты действуют на одного посетителя (один IP-адрес) в день. 0 означает, что лимита нет. День начинается в полночь по UTC.',
+  'adm.maxaudiominutes': 'Макс. длина записи (минуты)',
+  'adm.audiolength.hint': 'Лимит длины записи относится к одному загруженному файлу. 0 означает, что лимита нет. Более длинная запись отклоняется до отправки на расшифровку, поэтому не расходует ни анализ, ни токены. Пока лимит включён, файл, длину которого не удалось прочитать, тоже отклоняется. На конвертер аудио этот лимит не распространяется.',
   'adm.spend.heading': 'Лимиты расходов',
   'adm.maxtokens': 'Макс. токенов / день',
   'adm.maxusd': 'Макс. стоимость / день ($)',

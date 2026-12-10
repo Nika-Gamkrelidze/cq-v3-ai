@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Shell from '@/components/Shell';
 import { restOf } from '@/lib/nav';
 import { apiGetOrNull, readSession } from '@/lib/session';
-import { useHashNav } from '@/lib/useHashNav';
+import { useHashNav, userMove } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
 import styles from './home/home.module.css';
 import { AudioUploadPanel, type ClipResult } from './home/AudioUploadPanel';
@@ -106,7 +106,11 @@ export default function PublicPage() {
      Anyone signed in sees the sidebar (`components/Shell.tsx`), where these same tabs are rows
      under "Public app"; the strip is then not painted (`.page-tabs`, globals.css), so there is
      one way to switch and not two. `/#<tab>` is how the sidebar opens a tab from another page. */
-  const hidden = useMemo(() => (convertOn ? [] : ['home/convert']), [convertOn]);
+  /* The converter's row is taken out once the server has said it has none, on this page and
+     (the frame remembers it for the session) on every other. Until then nothing is said:
+     "it is there" is only this page's assumption, and saying it would put the row back for a
+     moment on every load. */
+  const hidden = useMemo(() => (convertOn ? undefined : ['home/convert']), [convertOn]);
   const onNavigate = useCallback((id: string) => {
     const name = restOf(id);
     if (!isTabName(name)) return;
@@ -115,12 +119,16 @@ export default function PublicPage() {
     setTab(name);
   }, [signedIn, convertOn]);
   useHashNav(fragment => {
-    if (!isTabName(fragment)) return false;
+    if (!isTabName(fragment)) return;
     // Read from the store, not from `signedIn`: on the first pass that state is not set yet.
     const ses = readSession();
+    // A tab this visitor does not have (a link from somebody who is signed in) is not opened;
+    // the frame then puts the tab that IS showing back in the address (`settleSteps`).
     if (!needsSession(fragment) || ses.admin || ses.tenant || ses.user) setTab(fragment);
-    return true;
   });
+  /** The visitor's own strip of tabs: a person's move, so it gets a history entry and the
+      address (`/#convert`) like a row of the sidebar does (`components/Shell.tsx`). */
+  const pickTab = useCallback((name: TabName) => { userMove(); setTab(name); }, []);
 
   return (
     <Shell tag="Voice AI" page="home" active={`home/${tab}`} onNavigate={onNavigate} hide={hidden}>
@@ -141,10 +149,10 @@ export default function PublicPage() {
             <div
               key={x.name}
               className={x.name === tab ? 'tab active' : 'tab'}
-              onClick={() => setTab(x.name)}
+              onClick={() => pickTab(x.name)}
               role="button"
               tabIndex={0}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTab(x.name); } }}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickTab(x.name); } }}
             >
               <span>{x.icon}</span> <span>{t(x.key)}</span>
             </div>
@@ -169,6 +177,7 @@ export default function PublicPage() {
                 runKey="btn.transcribe"
                 doneKey="stt.done"
                 path="/transcribe"
+                limits={limits}
                 onSpent={() => void loadLimits()}
               >
                 {d => <TranscriptCard result={d} />}
@@ -185,6 +194,7 @@ export default function PublicPage() {
                 runKey="sn.run"
                 doneKey="sn.done"
                 path="/sentiment"
+                limits={limits}
                 onSpent={() => void loadLimits()}
               >
                 {d => (d.sentiment && (d.sentiment.text || d.sentiment.prosody)

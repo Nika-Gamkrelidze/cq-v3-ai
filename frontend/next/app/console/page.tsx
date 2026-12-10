@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Shell from '@/components/Shell';
 import { restOf } from '@/lib/nav';
 import { readSession } from '@/lib/session';
-import { useHashNav } from '@/lib/useHashNav';
+import { useHashNav, userMove } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
 import { SIGN_IN, SessionExpired, adminGet } from './api';
 import AiProvidersTab from './AiProvidersTab';
@@ -117,11 +117,10 @@ export default function ConsolePage() {
     return () => { live = false; };
   }, []);
 
-  useHashNav(fragment => {
-    if (!isTab(fragment)) return false;
-    setTab(fragment);
-    return true;
-  });
+  /* `/console#users`: how the sidebar opens a tab from another page, what the address says
+     while that tab is showing (the frame writes it), and how Back and Forward arrive. A
+     fragment wins over `?tab=`, which is read first, above. */
+  useHashNav(fragment => { if (isTab(fragment)) setTab(fragment); });
   /** A row of this page picked in the sidebar: the node id is `console/<tab>`. */
   const onNavigate = useCallback((id: string) => {
     const key = restOf(id);
@@ -168,7 +167,7 @@ export default function ConsolePage() {
           {tab === 'ai' ? <AiProvidersTab onVoiceChanged={() => setVoicesEpoch(n => n + 1)} /> : null}
         </Panel>
         <Panel id="integrations" tab={tab}>
-          <IntegrationsTab onOpenAi={() => setTab('ai')} />
+          <IntegrationsTab onOpenAi={() => { userMove(); setTab('ai'); }} />
         </Panel>
         <Panel id="voices" tab={tab}>
           <VoicesTab epoch={voicesEpoch} />

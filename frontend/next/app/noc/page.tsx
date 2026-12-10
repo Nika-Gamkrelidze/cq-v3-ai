@@ -4,7 +4,7 @@ import Shell from '@/components/Shell';
 import type { ChartSeries } from '@/components/ui/LineChart';
 import { restOf } from '@/lib/nav';
 import { readSession } from '@/lib/session';
-import { useHashNav } from '@/lib/useHashNav';
+import { useHashNav, userMove } from '@/lib/useHashNav';
 import { usePoll } from '@/lib/usePoll';
 import { useI18n } from '@/lib/useI18n';
 import { adminGet } from '../console/api';
@@ -55,12 +55,9 @@ export default function NocPage() {
   }, []);
 
   /* Live and History are rows of the sidebar (`lib/nav.ts`), not a switch on this page.
-     `/noc#history` is how the sidebar opens one from another page. */
-  useHashNav(fragment => {
-    if (fragment !== 'live' && fragment !== 'history') return false;
-    pick(fragment);
-    return true;
-  });
+     `/noc#history` is how the sidebar opens one from another page, what the address says
+     while it is showing, and how Back and Forward arrive. */
+  useHashNav(fragment => { if (fragment === 'live' || fragment === 'history') pick(fragment); });
   const onNavigate = useCallback((id: string) => {
     const m = restOf(id);
     if (m === 'live' || m === 'history') pick(m);
@@ -161,7 +158,7 @@ export default function NocPage() {
               </>
             )}
           />
-        ) : <History t={t} lang={lang} now={now} onLive={() => pick('live')} />}
+        ) : <History t={t} lang={lang} now={now} onLive={() => { userMove(); pick('live'); }} />}
       </main>
     </Shell>
   );

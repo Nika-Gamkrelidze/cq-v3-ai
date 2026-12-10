@@ -140,6 +140,7 @@ export const IP_RULE_KEYS: readonly (readonly [string, string, 'int' | 'money'])
   ['max_tts_per_day', 'adm.maxtts', 'int'],
   ['max_conversions_per_day', 'pb.reg.maxconv', 'int'],
   ['max_audio_mb', 'adm.maxmb', 'int'],
+  ['max_audio_minutes', 'adm.maxaudiominutes', 'int'],
   ['max_tokens_per_day', 'adm.maxtokens', 'int'],
   ['max_usd_per_day', 'adm.maxusd', 'money'],
   ['max_tts_chars', 'adm.maxttschars', 'int'],

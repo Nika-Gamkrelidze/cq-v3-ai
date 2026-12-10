@@ -36,7 +36,8 @@ the shared TEI encoder must not share that event loop or pool (the worker has it
 - `retention_purge` — deletes anonymous submissions past their retention deadline (files, then
   rows), hence the shared `media` volume.
   Also erases network addresses older than 90 days everywhere a request leaves one
-  (`visitors.purge_ips`: usage rows, recordings, TTS, accounts, sign-in history, per-address
+  (`visitors.purge_ips`: usage rows, recordings, TTS, converter batches, accounts, sign-in
+  history, per-address
   counters; a visitor's `anon_key` on recordings and TTS rows is the same address and goes
   with it).
 - `convert_sweep` — removes expired converted-audio ZIPs (`audio_convert`).

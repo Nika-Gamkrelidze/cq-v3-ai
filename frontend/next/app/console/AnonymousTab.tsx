@@ -31,6 +31,8 @@ export default function AnonymousTab({ active = true }: { active?: boolean }) {
   const [enabled, setEnabled] = useState(false);
   const [analyses, setAnalyses] = useState('');
   const [mb, setMb] = useState('');
+  // The longest recording one upload may be, in minutes. 0 = no limit.
+  const [audioMinutes, setAudioMinutes] = useState('');
   const [tts, setTts] = useState('');
   const [conv, setConv] = useState('');
   const [tokens, setTokens] = useState('');
@@ -67,6 +69,7 @@ export default function AnonymousTab({ active = true }: { active?: boolean }) {
     setEnabled(!!d.enabled);
     setAnalyses(String(d.max_analyses_per_day ?? 0));
     setMb(String(d.max_audio_mb ?? 0));
+    setAudioMinutes(String(d.max_audio_minutes ?? 0));
     setTts(String(d.max_tts_per_day ?? 0));
     setConv(String(d.max_conversions_per_day ?? 0));
     setTokens(String(d.max_tokens_per_day ?? 0));
@@ -103,6 +106,7 @@ export default function AnonymousTab({ active = true }: { active?: boolean }) {
         enabled,
         max_analyses_per_day: parseInt(analyses, 10) || 0,
         max_audio_mb: parseInt(mb, 10) || 0,
+        max_audio_minutes: wholeInput(audioMinutes),
         max_tts_per_day: parseInt(tts, 10) || 0,
         // `wholeInput` on the whole numbers: the server refuses a negative cap with a 422
         // whose field list is not a sentence, and a minus typed into a "limit" box means none.
@@ -169,6 +173,10 @@ export default function AnonymousTab({ active = true }: { active?: boolean }) {
             <input id="a_mb" type="number" value={mb} onChange={e => setMb(e.target.value)} />
           </div>
           <div>
+            <label htmlFor="a_audiominutes">{t('adm.maxaudiominutes')}</label>
+            <input id="a_audiominutes" type="number" min={0} value={audioMinutes} onChange={e => setAudioMinutes(e.target.value)} />
+          </div>
+          <div>
             <label htmlFor="a_tts">{t('adm.maxtts')}</label>
             <input id="a_tts" type="number" value={tts} onChange={e => setTts(e.target.value)} />
           </div>
@@ -178,6 +186,7 @@ export default function AnonymousTab({ active = true }: { active?: boolean }) {
           </div>
         </div>
         <p className="hint">{t('adm.count.hint')}</p>
+        <p className="hint">{t('adm.audiolength.hint')}</p>
 
         <h4>{t('adm.speech.heading')}</h4>
         <div className="row">

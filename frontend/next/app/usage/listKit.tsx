@@ -207,7 +207,13 @@ export function rowOpen(id: string, onOpen: () => void) {
     panel opened, or a page turned, from far down a long table. Does nothing when it already is. */
 export function revealTop(el: HTMLElement | null): void {
   if (!el) return;
-  const header = document.querySelector('.app-header')?.getBoundingClientRect().height ?? 0;
+  /* Two bars can be stuck to the top and only one is painted: the visitor's header, or the
+     bar the sidebar frame puts over the page (`data-nav-bar`, components/Shell.tsx), which is
+     the one the operator has. The one that is not shown has no height. */
+  let header = 0;
+  document.querySelectorAll<HTMLElement>('.app-header, [data-nav-bar]').forEach(bar => {
+    header = Math.max(header, bar.getBoundingClientRect().height);
+  });
   const top = el.getBoundingClientRect().top;
   if (top >= header) return;
   window.scrollTo({ top: Math.max(0, window.scrollY + top - header - 12) });

@@ -135,6 +135,10 @@ export default function EditorPage(): JSX.Element {
      behaviour and the useful one. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The sidebar is open over the page (`html[data-drawer]`, components/Shell.tsx): the
+      // Escape that closes it must not also clear the selection, nor Space on one of its rows
+      // start playback.
+      if (document.documentElement.hasAttribute('data-drawer')) return;
       const el = e.target instanceof Element ? e.target : null;
       if (el?.closest('input, textarea, select, [contenteditable], .cq-select, .cq-select-panel')) return;
       const ed = edRef.current;

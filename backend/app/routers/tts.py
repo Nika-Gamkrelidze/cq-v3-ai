@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from ..db import pool
-from ..services import limits, media, settings_store, speech_limits, voice
+from ..services import anon_gate, limits, media, settings_store, speech_limits, voice
 from ..services.auth import Principal, client_ip, resolve_principal
 from ..services.voice import MAX_TEXT_CHARS, SPEED_MAX, SPEED_MIN
 
@@ -189,6 +189,15 @@ async def _record_tts(*, principal: Principal, ip: str, text: str, language_code
 @router.post("/tts")
 async def synthesize(request: Request, req: TTSRequest,
                      principal: Principal = Depends(resolve_principal)):
+    # One metered request at a time per anonymous address (services/anon_gate.py): held
+    # from the speech limits' check until the clip's `tts_requests` row and its usage row are
+    # written, so a second request of the address reads the first one's clip. Requests sent
+    # together used to all read the same "used today" and all pass. Nobody else waits.
+    async with anon_gate.turn(principal):
+        return await _synthesize(request, req, principal)
+
+
+async def _synthesize(request: Request, req: TTSRequest, principal: Principal):
     text = (req.text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="text is required")

@@ -26,7 +26,7 @@ import { Workbench, type Feature, type WorkbenchHandle } from '@/components/Work
 import { toast } from '@/components/ui/Toast';
 import { restOf } from '@/lib/nav';
 import { ApiError, apiGet } from '@/lib/session';
-import { useHashNav } from '@/lib/useHashNav';
+import { useHashNav, userMove } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
 import { ConvertPanel } from './ConvertPanel';
 import { Gate, type Me } from './Gate';
@@ -80,11 +80,6 @@ export default function AccountPage() {
   /* A finished conversion is a new History row. Bumped rather than pushed, so the History
      panel decides whether it is on screen and worth re-reading. */
   const [conversionEpoch, setConversionEpoch] = useState(0);
-  /* Bumped whenever the session changes. `Header` reads the session once, on mount — the
-     legacy page called `CQ.refreshNav()` for the same reason — so remounting it is how the
-     bar follows a sign-in that happened without a page load. */
-  const [navEpoch, setNavEpoch] = useState(0);
-
   const wbRef = useRef<WorkbenchHandle>(null);
   const [pendingOpen, setPendingOpen] = useState<{ kind: 'rec' | 'sum'; id: string } | null>(null);
   const booted = useRef(false);
@@ -102,7 +97,6 @@ export default function AccountPage() {
     setMe(null);
     setLimits(null);
     setLimitsAsked(false);
-    setNavEpoch(n => n + 1);
     setGateMsg({ text: t('session.expired'), error: true });
   }, [t]);
 
@@ -174,23 +168,23 @@ export default function AccountPage() {
 
   /* ---------------- the sidebar ---------------- */
 
-  /** The screens an operator switched off for this account are not rows of the sidebar. */
+  /** The screens an operator switched off for this account are not rows of the sidebar, here
+      or on any other page (the frame remembers them for the session). Said only once the
+      server has answered: until then every screen counts as on, and saying THAT would put
+      the rows back for a moment on every load. */
   const hidden = useMemo(
-    () => TABS.filter(x => !visible[x.name]).map(x => `account/${x.name}`),
-    [visible],
+    () => (signedIn && limits ? TABS.filter(x => !visible[x.name]).map(x => `account/${x.name}`) : undefined),
+    [signedIn, limits, visible],
   );
   const onNavigate = useCallback((id: string) => {
     const name = restOf(id);
     if (isTabName(name)) showTab(name);
   }, [showTab]);
   /* `#rubric` is also what the workbench's "edit the rubric" link points at; the click handler
-     below keeps that one from touching the address at all, and this catches every other way
-     of arriving at a fragment. */
-  useHashNav(fragment => {
-    if (!isTabName(fragment)) return false;
-    showTab(fragment);
-    return true;
-  });
+     below turns that one into a tab switch, and this catches every other way of arriving at a
+     fragment: a row of the sidebar on another page, a reload, Back and Forward. The address is
+     written by the frame, from the tab that is actually showing. */
+  useHashNav(fragment => { if (isTabName(fragment)) showTab(fragment); });
 
   /* ---------------- entering and leaving ---------------- */
 
@@ -200,7 +194,6 @@ export default function AccountPage() {
     if (user) setMe(user);
     setSignedIn(true);
     setGateMsg(null);
-    setNavEpoch(n => n + 1);
     void loadLimits();
   }, [loadLimits]);
 
@@ -262,6 +255,7 @@ export default function AccountPage() {
 
   const openInWorkbench = useCallback((kind: 'rec' | 'sum', id: string) => {
     if (!wbMounted) { toast(t('ac.hist.noanalyse'), 'err'); return; }
+    userMove();
     if (showTab('analyse') === 'analyse') setPendingOpen({ kind, id });
   }, [wbMounted, showTab, t]);
 
@@ -270,6 +264,7 @@ export default function AccountPage() {
     const target = e.target as HTMLElement | null;
     if (target && target.closest && target.closest('a[href="#rubric"]')) {
       e.preventDefault();
+      userMove();
       showTab('rubric');
     }
   }, [showTab]);
@@ -280,7 +275,6 @@ export default function AccountPage() {
 
   return (
     <Shell
-      key={navEpoch}
       tag="Account"
       page="account"
       active={signedIn ? `account/${tab}` : ''}

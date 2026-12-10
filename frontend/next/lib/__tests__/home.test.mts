@@ -5,7 +5,8 @@ import {
   type AdvState, type ModelCaps,
 } from '../../app/home/ttsAdvanced.ts';
 import {
-  charCount, conversionAllowance, quotaView, speechAllowance, speechOver, speechRefusalKey,
+  charCount, clockLength, conversionAllowance, quotaView, speechAllowance, speechOver,
+  speechRefusalKey, uploadClearlyOver, uploadMinutes, uploadRefusalKey, uploadRefusalVars,
 } from '../../app/home/quota.ts';
 
 /* The public page's two pieces of pure logic.
@@ -290,4 +291,44 @@ test('speechRefusalKey: only the speech codes are translated here', () => {
   assert.equal(speechRefusalKey('tts_clip_too_long'), 'tts.err.tts_clip_too_long');
   assert.equal(speechRefusalKey('model_unavailable'), null);
   assert.equal(speechRefusalKey(undefined), null);
+});
+
+/* ------------------------------------------- how long a recording a visitor may upload */
+
+test('uploadMinutes: nothing is claimed unless the server names a length for an anonymous visitor', () => {
+  assert.equal(uploadMinutes(null), null);
+  assert.equal(uploadMinutes({ anonymous: true, enabled: true }), null);          // an older server
+  assert.equal(uploadMinutes({ anonymous: true, max_audio_minutes: 0 }), null);   // 0 = no limit
+  assert.equal(uploadMinutes({ anonymous: true, max_audio_minutes: 5 }), 5);
+  // A signed-in account is not limited by it, whatever the body carries.
+  assert.equal(uploadMinutes({ anonymous: false, max_audio_minutes: 5 }), null);
+  assert.equal(uploadMinutes({ anonymous: true, max_audio_minutes: Number.NaN }), null);
+});
+
+test('uploadClearlyOver: only a length the browser reads as far over the limit stops the upload', () => {
+  assert.equal(uploadClearlyOver(5, 1800), true);
+  // Close to the limit is the server's call: it measures the audio, the browser reads a header.
+  assert.equal(uploadClearlyOver(5, 301), false);
+  assert.equal(uploadClearlyOver(5, 360), false);
+  assert.equal(uploadClearlyOver(5, 361), true);
+  // No length (a format the browser does not play, the microphone's own clip) is sent.
+  assert.equal(uploadClearlyOver(5, null), false);
+  assert.equal(uploadClearlyOver(5, Number.POSITIVE_INFINITY), false);
+  assert.equal(uploadClearlyOver(null, 99999), false);
+});
+
+test('uploadRefusalKey: only the upload codes are translated here', () => {
+  assert.equal(uploadRefusalKey('upload_too_long'), 'stt.err.upload_too_long');
+  assert.equal(uploadRefusalKey('upload_length_unknown'), 'stt.err.upload_length_unknown');
+  assert.equal(uploadRefusalKey('tts_daily_chars'), null);
+  assert.equal(uploadRefusalKey(undefined), null);
+});
+
+test('uploadRefusalVars: the limit in minutes and the length as m:ss', () => {
+  assert.deepEqual(uploadRefusalVars({ limit_minutes: 5, seconds: 754 }), { limit: 5, length: '12:34' });
+  // `upload_length_unknown` carries no length.
+  assert.deepEqual(uploadRefusalVars({ limit_minutes: 5 }), { limit: 5, length: '0:00' });
+  assert.equal(clockLength(59.6), '1:00');
+  assert.equal(clockLength(3725), '62:05');
+  assert.equal(clockLength(Number.NaN), '0:00');
 });

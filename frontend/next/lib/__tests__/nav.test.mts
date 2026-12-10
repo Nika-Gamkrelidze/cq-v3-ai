@@ -4,9 +4,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  FULL_NAV, ancestorsOf, buildNav, hrefOf, isUnder, navKeys, pageOf, restOf, searchNav, trailOf,
-  withoutNodes, type NavNode, type NavSection,
+  FULL_NAV, ancestorsOf, buildNav, featuresFor, hiddenAfter, hiddenOn, hiddenStore, hrefOf, isUnder,
+  navKeys, pageOf, restOf, searchNav, sessionSig, settleSteps, trailOf, urlSteps, withoutNodes,
+  type FeatureRow, type NavNode, type NavSection,
 } from '../nav.ts';
+import { takeUserMove, userMove } from '../useHashNav.ts';
 
 /* The map of the app (lib/nav.ts): what the sidebar lists, for whom, and what the search finds.
 
@@ -239,6 +241,304 @@ test('searchNav: a result says what it sits under', () => {
 
 test('searchNav: the list is capped', () => {
   assert.ok(searchNav(buildNav(OPERATOR), 'a', [DICT.en], 5).length <= 5);
+});
+
+/* ---------------- features inside a screen ---------------- */
+
+/* The real list is `lib/navFeatures.ts` and it grows; these tests bring their own rows and
+   their own names for them, so they say what the SEARCH does whatever that list holds. */
+const FX: FeatureRow[] = [
+  { node: 'console/bot', label: 'fx.kill' },
+  { node: 'usage/overview', label: 'fx.byip' },
+  { node: 'usage/overview', label: 'fx.pricesday' },
+  { node: 'workspace/transcription', label: 'fx.trlang' },
+  { node: 'workspace/bot', label: 'fx.engine', operator: true },
+  { node: 'workspace/bot', label: 'fx.greeting' },
+];
+const FX_EN = {
+  ...DICT.en,
+  'fx.kill': 'Kill switch', 'fx.byip': 'By IP address', 'fx.pricesday': 'Prices by day',
+  'fx.trlang': 'Transcription language', 'fx.engine': 'Answer engine', 'fx.greeting': 'Greeting',
+};
+const FX_KA = { ...DICT.ka, 'fx.kill': 'გადაუდებელი გაჩერება', 'fx.greeting': 'მისალმება' };
+const found = (who: typeof OPERATOR, q: string, rows: FeatureRow[] = FX, dicts = [FX_EN, FX_KA]) => {
+  const nav = buildNav(who);
+  return searchNav(nav, q, dicts, 12, featuresFor(nav, who, rows))
+    .map(h => (h.feature ? `${h.node.id} > ${h.feature.label}` : h.node.id));
+};
+
+test('featuresFor: only on a screen this session has, and the operator\'s own only for the operator', () => {
+  const labels = (who: typeof OPERATOR, hide: string[] = []) =>
+    featuresFor(withoutNodes(buildNav(who), hide), who, FX).map(f => f.label);
+  assert.deepEqual(labels(OPERATOR), FX.map(f => f.label));
+  // A workspace user has the bot tab, not the engine card on it, and none of the platform.
+  assert.deepEqual(labels(TENANT), ['fx.trlang', 'fx.greeting']);
+  // A superadmin signed into a workspace is that workspace's user on the workspace page...
+  assert.deepEqual(labels({ admin: true, tenant: true, user: false }),
+    ['fx.kill', 'fx.byip', 'fx.pricesday', 'fx.trlang', 'fx.greeting']);
+  assert.deepEqual(labels(USER), []);
+  // ...and a screen the page hid takes its features with it.
+  assert.ok(!labels(OPERATOR, ['workspace/bot']).includes('fx.greeting'));
+});
+
+test('searchNav: a feature is found by its own name, with the screen it is on', () => {
+  const nav = buildNav(OPERATOR);
+  const [hit] = searchNav(nav, 'kill switch', [FX_EN], 12, FX);
+  assert.equal(hit.feature?.label, 'fx.kill');
+  assert.equal(hit.node.id, 'console/bot');                       // the screen to open
+  assert.deepEqual(hit.trail, ['nav.sec.platform', 'nav.console', 'adm.bot']);
+  // The screen itself, found by its feature words, is still in the list, after the feature.
+  assert.deepEqual(found(OPERATOR, 'kill switch').slice(0, 2), ['console/bot > fx.kill', 'console/bot']);
+});
+
+test('searchNav: screens by name, then features by name, then screens by what is on them', () => {
+  const hits = found(OPERATOR, 'prices');
+  const screen = hits.indexOf('usage/prices');
+  const feature = hits.indexOf('usage/overview > fx.pricesday');
+  assert.equal(screen, 0);
+  assert.ok(feature > screen);
+  // Every screen that only MENTIONS prices comes after the feature that is called it.
+  const named = (id: string) => /price/i.test(DICT.en[find(FULL_NAV, id)!.label]);
+  for (const id of hits.slice(feature + 1)) assert.ok(!id.includes(' > ') && !named(id), id);
+  for (const id of hits.slice(0, feature)) assert.ok(!id.includes(' > '), id);
+});
+
+test('searchNav: a feature is not listed for the name of its screen alone', () => {
+  assert.ok(found(OPERATOR, 'console').every(id => !id.includes(' > ')));
+  assert.ok(found(OPERATOR, 'bot control').every(id => !id.includes(' > ')));
+  // But the screen's name narrows a search for the feature.
+  assert.equal(found(OPERATOR, 'console kill')[0], 'console/bot > fx.kill');
+  assert.deepEqual(found(OPERATOR, 'usage kill'), []);
+});
+
+test('searchNav: features follow the same rules for short words and for the other languages', () => {
+  const ip = found(OPERATOR, 'ip');
+  assert.ok(ip.includes('usage/overview > fx.byip'));
+  assert.ok(!ip.includes('workspace/transcription > fx.trlang'));      // "transcr-ip-tion"
+  // English on screen, the query in Georgian.
+  assert.equal(found(OPERATOR, 'გაჩერება')[0], 'console/bot > fx.kill');
+  // Georgian on screen: the hit is still the same row (the frame translates its label).
+  assert.equal(found(OPERATOR, 'მისალმება', FX, [FX_KA, FX_EN])[0], 'workspace/bot > fx.greeting');
+});
+
+test('searchNav: only the features this session has', () => {
+  assert.ok(found(OPERATOR, 'answer engine').includes('workspace/bot > fx.engine'));
+  assert.ok(!found(TENANT, 'answer engine').some(id => id.includes(' > ')));
+  assert.equal(found(TENANT, 'greeting')[0], 'workspace/bot > fx.greeting');
+  assert.deepEqual(found(TENANT, 'kill switch'), []);
+  assert.deepEqual(found(USER, 'greeting'), []);
+});
+
+test('searchNav: rows that cannot be shown are left out, and a row is listed once', () => {
+  const rows: FeatureRow[] = [
+    { node: 'console/bot', label: 'fx.nowhere' },                // no name in the language on screen
+    { node: 'console/bot', label: 'fx.same' },                   // called what its screen is called
+    { node: 'console/ghost', label: 'fx.kill' },                 // a screen that does not exist
+    { node: 'console/bot', label: 'fx.kill' },
+    { node: 'console/bot', label: 'fx.kill2' },                  // the same name twice on one screen
+  ];
+  const dict = { ...FX_EN, 'fx.same': DICT.en['adm.bot'], 'fx.kill2': 'Kill switch' };
+  const nav = buildNav(OPERATOR);
+  const hits = searchNav(nav, 'kill switch', [dict], 12, rows).filter(h => h.feature);
+  assert.deepEqual(hits.map(h => h.feature!.label), ['fx.kill']);
+  assert.deepEqual(searchNav(nav, 'bot control', [dict], 12, rows).filter(h => h.feature), []);
+});
+
+test('searchNav: with no features given it finds what it found before', () => {
+  const nav = buildNav(OPERATOR);
+  assert.deepEqual(
+    searchNav(nav, 'kill switch', [DICT.en]).map(h => h.node.id),
+    searchNav(nav, 'kill switch', [DICT.en], 12, []).map(h => h.node.id));
+  assert.ok(searchNav(nav, 'a', [FX_EN], 5, FX).length <= 5);
+});
+
+/* ---------------- the address bar follows the screen ---------------- */
+
+const at = (url: string) => {
+  const u = new URL(url, 'https://x.test');
+  return { pathname: u.pathname, search: u.search, hash: u.hash };
+};
+
+test('urlSteps: a person\'s move is a new entry, and the entry left behind says what it was', () => {
+  assert.deepEqual(urlSteps(at('/console'), 'console/tenants', 'console/users', true), [
+    { how: 'replace', url: '/console#tenants' },
+    { how: 'push', url: '/console#users' },
+  ]);
+  // Already truthful: one push.
+  assert.deepEqual(urlSteps(at('/console#users'), 'console/users', 'console/anon', true),
+    [{ how: 'push', url: '/console#anon' }]);
+  // Three levels.
+  assert.deepEqual(urlSteps(at('/workspace#kb/overview'), 'workspace/kb/overview', 'workspace/kb/import', true),
+    [{ how: 'push', url: '/workspace#kb/import' }]);
+});
+
+test('urlSteps: what the page did by itself rewrites the current entry', () => {
+  assert.deepEqual(urlSteps(at('/usage'), 'usage/overview', 'usage/calls', false),
+    [{ how: 'replace', url: '/usage#calls' }]);
+  // A switched-off tab falling back: the address stops naming the tab that is gone.
+  assert.deepEqual(urlSteps(at('/account#rubric'), 'account/rubric', 'account/analyse', false),
+    [{ how: 'replace', url: '/account#analyse' }]);
+});
+
+test('urlSteps: the address already says so (Back, Forward, a followed link): nothing', () => {
+  assert.deepEqual(urlSteps(at('/console#users'), 'console/anon', 'console/users', false), []);
+  assert.deepEqual(urlSteps(at('/console#users'), 'console/anon', 'console/users', true), []);
+  // However the browser spelled the slash.
+  assert.deepEqual(urlSteps(at('/workspace#kb%2Fimport'), 'workspace/rubric', 'workspace/kb/import', true), []);
+});
+
+test('urlSteps: `?tab=` is dropped once the fragment says it; the rest of the query is kept', () => {
+  assert.deepEqual(urlSteps(at('/console?tab=users'), 'console/users', 'console/anon', true), [
+    { how: 'replace', url: '/console#users' },
+    { how: 'push', url: '/console#anon' },
+  ]);
+  // The page opened on `?tab=users`: the frame moves it to the fragment, in place.
+  assert.deepEqual(urlSteps(at('/console?tab=users'), 'console/tenants', 'console/users', false),
+    [{ how: 'replace', url: '/console#users' }]);
+  assert.deepEqual(urlSteps(at('/console?tab=health#users'), 'console/tenants', 'console/users', false),
+    [{ how: 'replace', url: '/console#users' }]);
+  // The operator's workspace stays in the address, spelled as it was.
+  assert.deepEqual(
+    urlSteps(at('/workspace?tenant=ab%20c&tab=x#kb/overview'), 'workspace/kb/overview', 'workspace/rubric', true),
+    [
+      { how: 'replace', url: '/workspace?tenant=ab%20c#kb/overview' },
+      { how: 'push', url: '/workspace?tenant=ab%20c#rubric' },
+    ]);
+  assert.deepEqual(urlSteps(at('/workspace?tenant=abc'), 'workspace/kb/overview', 'workspace/bot', true), [
+    { how: 'replace', url: '/workspace?tenant=abc#kb/overview' },
+    { how: 'push', url: '/workspace?tenant=abc#bot' },
+  ]);
+});
+
+test('urlSteps: a page with no screens never has its fragment touched', () => {
+  const uuid = '3f2b8c1e-0000-4000-8000-000000000000';
+  assert.deepEqual(urlSteps(at(`/ai-config#${uuid}`), '', 'aicfg', true), []);
+  assert.deepEqual(urlSteps(at('/editor'), 'editor', 'editor', false), []);
+});
+
+test('urlSteps: coming from nowhere, or from another page, leaves nothing behind to correct', () => {
+  assert.deepEqual(urlSteps(at('/account'), '', 'account/analyse', true),
+    [{ how: 'push', url: '/account#analyse' }]);
+  assert.deepEqual(urlSteps(at('/account'), 'console/users', 'account/analyse', true),
+    [{ how: 'push', url: '/account#analyse' }]);
+});
+
+test('urlSteps: the path is kept as the browser has it', () => {
+  assert.deepEqual(urlSteps(at('/'), 'home/tts', 'home/convert', true), [
+    { how: 'replace', url: '/#tts' },
+    { how: 'push', url: '/#convert' },
+  ]);
+  assert.deepEqual(urlSteps(at('/console/'), 'console/tenants', 'console/users', false),
+    [{ how: 'replace', url: '/console/#users' }]);
+});
+
+test('settleSteps: a screen the page refused is taken out of the address', () => {
+  // A switched-off tab, asked for while another one is showing: nothing changed on screen.
+  assert.deepEqual(settleSteps(at('/account#rubric'), 'account/analyse', false),
+    [{ how: 'replace', url: '/account#analyse' }]);
+  // The same when the page opens on it.
+  assert.deepEqual(settleSteps(at('/#stt'), 'home/tts', true), [{ how: 'replace', url: '/#tts' }]);
+  // `#kb` names the tab, not the section that is showing.
+  assert.deepEqual(settleSteps(at('/workspace?tenant=abc#kb'), 'workspace/kb/import', false),
+    [{ how: 'replace', url: '/workspace?tenant=abc#kb/import' }]);
+});
+
+test('settleSteps: Back onto an entry with no fragment names it; a page load is left as typed', () => {
+  assert.deepEqual(settleSteps(at('/console'), 'console/users', false),
+    [{ how: 'replace', url: '/console#users' }]);
+  assert.deepEqual(settleSteps(at('/console'), 'console/tenants', true), []);
+  assert.deepEqual(settleSteps(at('/'), 'home/tts', true), []);
+  assert.deepEqual(settleSteps(at('/workspace?tenant=abc'), 'workspace/kb/overview', true), []);
+});
+
+test('settleSteps: the address is right, or the fragment is nobody\'s screen: nothing', () => {
+  assert.deepEqual(settleSteps(at('/console#users'), 'console/users', false), []);
+  assert.deepEqual(settleSteps(at('/console#users'), 'console/users', true), []);
+  const uuid = '3f2b8c1e-0000-4000-8000-000000000000';
+  assert.deepEqual(settleSteps(at(`/usage#${uuid}`), 'usage/overview', true), []);
+  assert.deepEqual(settleSteps(at('/console#nonsense'), 'console/users', false), []);
+  // A screen of ANOTHER page is not this page's fragment either.
+  assert.deepEqual(settleSteps(at('/console#prices'), 'console/users', false), []);
+  // A page without screens.
+  assert.deepEqual(settleSteps(at(`/ai-config#${uuid}`), 'aicfg', true), []);
+  assert.deepEqual(settleSteps(at('/ai-config'), 'aicfg', false), []);
+});
+
+test('settleSteps: every screen of the tree is somebody\'s fragment', () => {
+  // Or a refused link to it would be left in the address as "nobody's".
+  for (const id of ids(FULL_NAV)) {
+    if (!restOf(id)) continue;
+    const page = pageOf(id);
+    const other = ids(FULL_NAV).find(x => pageOf(x) === page && restOf(x) && x !== id);
+    if (!other) continue;
+    const steps = settleSteps({ pathname: '/p', search: '', hash: `#${restOf(id)}` }, other, false);
+    assert.deepEqual(steps, [{ how: 'replace', url: `/p#${restOf(other)}` }], id);
+  }
+});
+
+test('userMove: a person\'s click is asked about once, and only once', () => {
+  assert.equal(takeUserMove(), false);
+  userMove();
+  assert.equal(takeUserMove(), true);
+  assert.equal(takeUserMove(), false);
+});
+
+/* ---------------- what the pages have learned about this session ---------------- */
+
+test('hidden rows: what one page learned is left out on every page', () => {
+  const sig = sessionSig(['', 'tenant-token', '']);
+  let store = hiddenStore(null, sig);
+  assert.deepEqual(hiddenOn(store, 'home', undefined), []);
+  // The workspace page learns that this member may not configure the workspace.
+  store = hiddenAfter(store, 'workspace', ['workspace/kb/ask']);
+  assert.deepEqual(hiddenOn(store, 'home', undefined), ['workspace/kb/ask']);
+  assert.deepEqual(hiddenOn(store, 'editor', undefined), ['workspace/kb/ask']);
+  // And it is what takes the row out of the tree there.
+  const tree = withoutNodes(buildNav(TENANT), hiddenOn(store, 'home', undefined));
+  assert.ok(!ids(tree).includes('workspace/kb/ask'));
+  assert.ok(ids(tree).includes('workspace/kb/overview'));
+});
+
+test('hidden rows: a page that does not know yet keeps what it said last; what it says now wins', () => {
+  const sig = sessionSig(['', '', 'user-token']);
+  let store = hiddenAfter(hiddenStore(null, sig), 'account', ['account/tts', 'account/convert']);
+  store = hiddenAfter(store, 'home', ['home/convert']);
+  // The account page has just loaded and has not asked the server yet.
+  assert.deepEqual(hiddenOn(store, 'account', undefined), ['account/convert', 'account/tts', 'home/convert']);
+  // It has asked: text to speech was switched back on.
+  assert.deepEqual(hiddenOn(store, 'account', ['account/convert']), ['account/convert', 'home/convert']);
+  store = hiddenAfter(store, 'account', ['account/convert']);
+  assert.deepEqual(store.by.account, ['account/convert']);
+  // Everything back on: the page's entry goes.
+  store = hiddenAfter(store, 'account', []);
+  assert.deepEqual(Object.keys(store.by), ['home']);
+});
+
+test('hidden rows: saying the same thing again changes nothing (no write, no re-render)', () => {
+  const store = hiddenAfter(hiddenStore(null, 's'), 'workspace', ['workspace/kb/ask']);
+  assert.equal(hiddenAfter(store, 'workspace', ['workspace/kb/ask']), store);
+  assert.equal(hiddenAfter(store, 'account', []), store);
+});
+
+test('hidden rows: another session starts with nothing', () => {
+  const mine = sessionSig(['', 'tenant-a', '']);
+  const kept = JSON.parse(JSON.stringify(hiddenAfter(hiddenStore(null, mine), 'workspace', ['workspace/kb/ask'])));
+  assert.deepEqual(hiddenStore(kept, mine).by, { workspace: ['workspace/kb/ask'] });
+  assert.deepEqual(hiddenStore(kept, sessionSig(['', 'tenant-b', ''])).by, {});
+  assert.deepEqual(hiddenStore(kept, sessionSig(['admin', 'tenant-a', ''])).by, {});
+  assert.notEqual(sessionSig(['a', '', '']), sessionSig(['', 'a', '']));
+  assert.ok(!sessionSig(['', 'tenant-a', '']).includes('tenant'));
+});
+
+test('hidden rows: storage is not trusted, and a page hides only rows of its own', () => {
+  for (const junk of [undefined, 'x', 7, [], { sig: 's' }, { sig: 's', by: 'no' }, { sig: 's', by: { workspace: 'no' } }]) {
+    assert.deepEqual(hiddenStore(junk, 's').by, {});
+  }
+  const odd = { sig: 's', by: { workspace: ['workspace/kb/ask', 'console/users', 7, 'workspace'], home: [] } };
+  assert.deepEqual(hiddenStore(odd, 's').by, { workspace: ['workspace/kb/ask'] });
+  // The same on the way in: a page cannot take another page's rows, or itself, out.
+  const store = hiddenAfter(hiddenStore(null, 's'), 'home', ['home/convert', 'console', 'home', 'home/convert']);
+  assert.deepEqual(store.by, { home: ['home/convert'] });
 });
 
 /* ---------------- the dictionaries ---------------- */

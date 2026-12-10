@@ -19,10 +19,10 @@
 
 .side,
 .scrim,
-.crumbs { display: none; }
+.top { display: none; }
 
 :global(html[data-nav='side']) .side { display: flex; }
-:global(html[data-nav='side']) .crumbs { display: flex; }
+:global(html[data-nav='side']) .top { display: flex; }
 
 /* ---------------- the column ---------------- */
 
@@ -34,6 +34,7 @@
   flex-direction: column;
   background: color-mix(in oklab, var(--ink) 62%, var(--surface));
   border-right: 1px solid color-mix(in oklab, var(--hairline) 70%, transparent);
+  overscroll-behavior: contain;     /* the end of the list does not start scrolling the page behind */
   transform: translateX(-104%);
   visibility: hidden;               /* out of the tab order while it is off screen */
   transition: transform 0.24s var(--ease), visibility 0s linear 0.24s;
@@ -53,6 +54,9 @@
 }
 
 .main { min-width: 0; }
+/* Focused by script only (after a pick in the sidebar): nothing to show for it. */
+.main:focus,
+.side:focus { outline: none; }
 
 @media (min-width: 900px) {
   :global(html[data-nav='side']:not([data-side='collapsed'])) .shell {
@@ -278,12 +282,36 @@
   font-size: 11.5px;
   color: var(--muted);
 }
+/* A feature inside a screen, not a screen: the same row, one step lighter, so a list that
+   mixes the two still reads "places first". */
+.hitPart .hitName { font-weight: 500; }
 .none {
   margin: 0;
   padding: 10px;
   font-size: 13px;
   line-height: 1.45;
   color: var(--muted);
+}
+
+/* ---------------- a feature the search led to ---------------- */
+
+/* Put on the heading for two seconds by components/Shell.tsx (`reveal`). The element is the
+   page's, not this component's, hence `:global`. */
+.main :global(.nav-found) {
+  border-radius: 6px;
+  outline: 2px solid color-mix(in oklab, var(--beam) 70%, transparent);
+  outline-offset: 5px;
+  animation: found 2.2s var(--ease) both;
+}
+@keyframes found {
+  0%, 55% {
+    outline-color: color-mix(in oklab, var(--beam) 70%, transparent);
+    background-color: color-mix(in oklab, var(--beam) 12%, transparent);
+  }
+  100% {
+    outline-color: transparent;
+    background-color: transparent;
+  }
 }
 
 /* ---------------- foot: language, theme, sign out ---------------- */
@@ -307,7 +335,7 @@
 
 /* ---------------- the bar over the page: menu button, where you are, page context ---------------- */
 
-.crumbs {
+.top {
   position: sticky;
   top: 0;
   z-index: 40;
@@ -319,6 +347,12 @@
   background: color-mix(in oklab, var(--ink) 82%, transparent);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid color-mix(in oklab, var(--hairline) 65%, transparent);
+}
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
 }
 .menuBtn {
   width: 36px;
@@ -358,11 +392,35 @@
   white-space: nowrap;
 }
 
+/* A SMALL SCREEN, WITH PAGE CONTEXT (the operator's workspace picker). The picker does not fit
+   beside the trail there, so the bar wrapped to two rows and both stayed stuck to the top:
+   about 100px of a phone held sideways, which has under 400. So the bar comes apart
+   (`display: contents`: its two children are laid out as children of the column): the row
+   with the menu button and the trail stays stuck, the picker is an ordinary row under it and
+   scrolls away with the page. Small means narrow enough for the drawer, or short. */
+@media (max-width: 899px), (max-height: 520px) {
+  :global(html[data-nav='side']) .split { display: contents; }
+  .split .crumbs {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    min-height: 50px;
+    padding: 7px clamp(12px, 2.4vw, 28px);
+    background: color-mix(in oklab, var(--ink) 82%, transparent);
+    backdrop-filter: blur(16px);
+    border-bottom: 1px solid color-mix(in oklab, var(--hairline) 65%, transparent);
+  }
+  .split .context {
+    margin-left: 0;
+    padding: 8px clamp(12px, 2.4vw, 28px);
+    border-bottom: 1px solid color-mix(in oklab, var(--hairline) 65%, transparent);
+  }
+}
+
 @media (max-width: 640px) {
   /* Room for the last two steps only; the drawer shows the whole way. */
   .trail li:nth-last-child(n + 3) { display: none; }
   .trail li:nth-last-child(2)::before { content: none; }
-  .context { flex-basis: 100%; }
   /* Thumb-sized rows. */
   .link { padding-top: 10px; padding-bottom: 10px; }
   .kids .link { padding-top: 9px; padding-bottom: 9px; }
@@ -373,11 +431,15 @@
   .side,
   .side.open,
   .twist svg { transition: none; }
+  /* The ring stays, still, until the class is taken off. */
+  .main :global(.nav-found) { animation: none; }
 }
 
 @media print {
   .side,
   .scrim,
-  .crumbs { display: none !important; }
+  .top,
+  .crumbs,
+  .context { display: none !important; }
   .shell { display: block !important; }
 }

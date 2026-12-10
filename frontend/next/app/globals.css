@@ -126,6 +126,11 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--cora
    the same tabs are rows of the tree, and showing both would be two answers to one question. */
 html[data-nav="side"] .app-header,
 html[data-nav="side"] .page-tabs { display:none; }
+/* The sidebar is open OVER the page (a phone, or folded by choice): the page behind does not
+   scroll. `data-drawer` is stamped by components/Shell.tsx for as long as it is open. On
+   <body>, not <html>: the page's scrolling is body's `overflow`, handed up to the window, and
+   it has to stay the window's or the bar stuck to the top would let go. */
+html[data-drawer] body { overflow:hidden; }
 
 /* Side gutters scale with the viewport and are allowed to get properly wide: the console
    pages run to 1500px, so a 28px gutter left the content sitting almost against the window
@@ -468,7 +473,14 @@ button.act.danger:hover { background:color-mix(in oklab,var(--alert) 20%,transpa
 
 /* Expanded sub-panels inside horizontally scrolling tables (e.g. the admin tenants table's
    API-key/users panel) pin to the visible viewport instead of inheriting the table width. */
-.table-wrap .sub { position:sticky; left:0; max-width:min(100%, calc(100vw - 90px)); }
+.table-wrap .sub { position:sticky; left:0; --sub-side:0px;
+  /* What can be seen of the table: the window less the page's and the card's own padding
+     (the two clamps are `main` and `.card` above), borders and a scrollbar, and less the
+     sidebar when it is pinned. 100% alone is the TABLE's width, which is the thing that overflows. */
+  max-width:min(100%, calc(100vw - var(--sub-side) - 2*clamp(16px,4.5vw,56px) - 2*clamp(16px,3vw,24px) - 22px)); }
+@media (min-width:900px) {
+  html[data-nav="side"]:not([data-side="collapsed"]) .table-wrap .sub { --sub-side:var(--side-w, 256px); }
+}
 
 /* ---- Responsive ----
    Two breakpoints, used everywhere — do not invent a third:

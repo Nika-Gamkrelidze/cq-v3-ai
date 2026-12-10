@@ -34,6 +34,9 @@ export interface LimitsSnapshot {
       "this server does not report it" — NOT `false`, which is why the test below is `=== false`. */
   visitor_identified?: boolean;
   max_conversions_per_day?: number;
+  /** The longest recording one upload may be, in minutes (`services/upload_limits.py`).
+      0 or absent = no limit. Only the anonymous snapshot carries it. */
+  max_audio_minutes?: number;
   /** Present only when the operator set a speech limit for anonymous visitors
       (`services/speech_limits.py::snapshot`). A null inside it means "no limit of that kind". */
   speech?: {
@@ -136,4 +139,42 @@ export const SPEECH_CODES = ['tts_text_too_long', 'tts_clip_too_long', 'tts_dail
 
 export function speechRefusalKey(code: unknown): string | null {
   return (SPEECH_CODES as readonly unknown[]).includes(code) ? `tts.err.${code as string}` : null;
+}
+
+/* ---------------- how long a recording a visitor may upload ---------------- */
+
+/** The longest recording one upload may be, in whole minutes, or null when the server names
+    no limit (a signed-in account, an older server, an operator who set none): then nothing is
+    shown and nothing is checked here. */
+export function uploadMinutes(d: LimitsSnapshot | null): number | null {
+  const m = d && d.anonymous ? Number(d.max_audio_minutes) : 0;
+  return Number.isFinite(m) && m >= 1 ? Math.floor(m) : null;
+}
+
+/** Is this file so clearly over the limit that sending it would only earn a refusal?
+    `seconds` is what the BROWSER read from the file's header, which is a claim: a recording
+    with no length in its header has none, and a header can be wrong. So only a length a fifth
+    over the limit is refused on the page; anything closer is sent, and the server, which
+    measures the audio itself, decides. */
+export function uploadClearlyOver(limitMinutes: number | null, seconds: number | null): boolean {
+  if (limitMinutes === null || seconds === null || !Number.isFinite(seconds)) return false;
+  return seconds > limitMinutes * 60 * 1.2;
+}
+
+/** The server's refusal codes for the length of an upload (`upload_limits.decide`). */
+export const UPLOAD_CODES = ['upload_too_long', 'upload_length_unknown'] as const;
+
+export function uploadRefusalKey(code: unknown): string | null {
+  return (UPLOAD_CODES as readonly unknown[]).includes(code) ? `stt.err.${code as string}` : null;
+}
+
+/** 754 → "12:34". A length said without words, so it reads the same in every language. */
+export function clockLength(seconds: number): string {
+  const whole = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds) : 0;
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
+/** The numbers of a refusal as the sentence takes them: `{limit}` minutes, `{length}` m:ss. */
+export function uploadRefusalVars(numbers: Record<string, number>): Record<string, string | number> {
+  return { limit: numbers.limit_minutes ?? 0, length: clockLength(numbers.seconds ?? 0) };
 }

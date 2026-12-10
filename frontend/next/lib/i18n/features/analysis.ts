@@ -51,6 +51,10 @@ export const en: Dict = {
   'stt.heading': 'Turn a recording into text',
   'stt.nofile': 'Choose an audio file first.',
   'stt.done': 'Transcript ready',
+  // How long a recording a visitor may upload (GET /limits, and the server's refusal codes).
+  'stt.maxminutes': 'Without an account a recording can be up to {minutes} min long.',
+  'stt.err.upload_too_long': 'Without an account a recording can be up to {limit} min long. This one is {length}. Choose a shorter one or sign in.',
+  'stt.err.upload_length_unknown': 'The length of this file could not be read, and without an account a recording can be up to {limit} min long. Convert it to MP3 or WAV in the Audio Converter tab and upload it again, or sign in.',
 };
 
 export const ka: Dict = {
@@ -97,6 +101,9 @@ export const ka: Dict = {
   'stt.heading': 'აქციეთ ჩანაწერი ტექსტად',
   'stt.nofile': 'ჯერ აირჩიეთ აუდიო ფაილი.',
   'stt.done': 'ტრანსკრიფცია მზადაა',
+  'stt.maxminutes': 'ანგარიშის გარეშე ჩანაწერი შეიძლება იყოს არაუმეტეს {minutes} წუთი.',
+  'stt.err.upload_too_long': 'ანგარიშის გარეშე ჩანაწერი შეიძლება იყოს არაუმეტეს {limit} წუთი. ამ ჩანაწერის ხანგრძლივობაა {length}. აირჩიეთ უფრო მოკლე ჩანაწერი ან შედით ანგარიშში.',
+  'stt.err.upload_length_unknown': 'ამ ფაილის ხანგრძლივობა ვერ წავიკითხეთ, ანგარიშის გარეშე კი ჩანაწერი შეიძლება იყოს არაუმეტეს {limit} წუთი. გადაიყვანეთ ფაილი MP3 ან WAV ფორმატში აუდიო კონვერტერის ჩანართში და ატვირთეთ თავიდან, ან შედით ანგარიშში.',
 };
 
 export const ru: Dict = {
@@ -143,4 +150,7 @@ export const ru: Dict = {
   'stt.heading': 'Превратите запись в текст',
   'stt.nofile': 'Сначала выберите аудиофайл.',
   'stt.done': 'Расшифровка готова',
+  'stt.maxminutes': 'Без аккаунта запись может длиться не больше {minutes} мин.',
+  'stt.err.upload_too_long': 'Без аккаунта запись может длиться не больше {limit} мин. Эта запись длится {length}. Выберите запись короче или войдите.',
+  'stt.err.upload_length_unknown': 'Не удалось прочитать длину этого файла, а без аккаунта запись может длиться не больше {limit} мин. Конвертируйте файл в MP3 или WAV на вкладке «Конвертер аудио» и загрузите его снова, или войдите.',
 };

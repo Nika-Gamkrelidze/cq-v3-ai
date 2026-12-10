@@ -260,6 +260,26 @@ def _record(*, feature: str, client_id: str | None, integration_id: str | None, 
     task.add_done_callback(_usage_tasks.discard)
 
 
+async def usage_settled(timeout: float = 5.0) -> None:
+    """Wait until the usage rows scheduled SO FAR are in the table (or `timeout` seconds).
+
+    `_record` writes a row in a task of its own, so that accounting never delays an answer.
+    One caller needs the opposite: the anonymous gate (`anon_gate`) lets the next request of
+    an address in only when this one's spend can be read. It waits for every write in flight
+    at this moment, other requests' included: they are single INSERTs, and a row too many is
+    a wait of milliseconds where a row too few would be a limit read too low. Never raises.
+    """
+    try:
+        loop = asyncio.get_running_loop()
+        pending = [t for t in _usage_tasks if not t.done() and t.get_loop() is loop]
+        if pending:
+            await asyncio.wait(pending, timeout=timeout)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a wait that fails is a wait that is over
+        log.warning("waiting for usage rows failed: %s", exc)
+
+
 def _uuid_or_none(value) -> str | None:
     """A usage row's link columns are uuids. A malformed one is dropped to NULL here rather
     than failing the INSERT, which would lose the whole row — the tokens were still spent."""

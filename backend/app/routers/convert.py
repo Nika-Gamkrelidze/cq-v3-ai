@@ -273,6 +273,16 @@ async def _reserve_batch(principal: Principal, count: int) -> tuple[int, str | N
     A file that then fails in ffmpeg has still spent its unit. That is deliberate: the unit
     meters the CPU we agreed to spend on the caller's behalf, and a transcode that ran and
     failed spent it just as surely as one that worked.
+
+    The visitors' limit on how LONG an uploaded recording may be (`max_audio_minutes`,
+    services/upload_limits.py) is not asked here: a conversion pays no AI provider, and the
+    converter is where a visitor is sent to turn a file whose length could not be read into
+    one that can.
+
+    Nor does this route take the per-address turn (services/anon_gate.py). That exists for
+    limits read from rows a finished request leaves behind; the only limit here is the day's
+    file count, and `limits.reserve` checks and counts it in one statement, so batches sent
+    together cannot pass it.
     """
     for i in range(count):
         try:

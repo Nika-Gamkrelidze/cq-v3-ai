@@ -438,13 +438,13 @@ test('moneyInput: a dollar box is a non-negative number, and anything else is "n
   assert.equal(moneyInput('-3'), 0);
 });
 
-test('IP_RULE_KEYS: the ten limits the server accepts for one address, dollars the only fraction', () => {
+test('IP_RULE_KEYS: the eleven limits the server accepts for one address, dollars the only fraction', () => {
   // backend/app/services/visitors.py::RULE_LIMIT_KEYS. A key missing here cannot be set from
   // the dialog; an extra one makes every save a 400.
   assert.deepEqual(IP_RULE_KEYS.map(k => k[0]).sort(), [
-    'max_analyses_per_day', 'max_audio_mb', 'max_conversions_per_day', 'max_tokens_per_day',
-    'max_tts_chars', 'max_tts_chars_per_day', 'max_tts_minutes_per_day', 'max_tts_per_day',
-    'max_tts_seconds', 'max_usd_per_day',
+    'max_analyses_per_day', 'max_audio_mb', 'max_audio_minutes', 'max_conversions_per_day',
+    'max_tokens_per_day', 'max_tts_chars', 'max_tts_chars_per_day', 'max_tts_minutes_per_day',
+    'max_tts_per_day', 'max_tts_seconds', 'max_usd_per_day',
   ]);
   assert.deepEqual(IP_RULE_KEYS.filter(k => k[2] === 'money').map(k => k[0]), ['max_usd_per_day']);
   assert.deepEqual([...PERIODS], ['1', '7', '30', '90']);
@@ -570,6 +570,17 @@ test('clipCharsLimit: the tighter of the character limit and the seconds limit, 
   assert.equal(clipCharsLimit(0, 20, 1000 / 60), 333);
   assert.equal(clipCharsLimit(200, 20, 16.7), 200);
   assert.equal(clipCharsLimit(0, 30, 0), 0);
+});
+
+test('the per-address rule may set the length of an uploaded recording, in whole minutes', () => {
+  const entry = IP_RULE_KEYS.find(([k]) => k === 'max_audio_minutes');
+  assert.deepEqual(entry, ['max_audio_minutes', 'adm.maxaudiominutes', 'int']);
+  // It sits beside the MB limit: the two bound the same upload.
+  const keys = IP_RULE_KEYS.map(([k]) => k);
+  assert.equal(keys.indexOf('max_audio_minutes'), keys.indexOf('max_audio_mb') + 1);
+  assert.deepEqual(parseIpRule({ ...ruleFormOf(null), max_audio_minutes: '15' }).limits, { max_audio_minutes: 15 });
+  // An explicit 0 for the address = no limit for it; it is kept, not dropped.
+  assert.deepEqual(parseIpRule({ ...ruleFormOf(null), max_audio_minutes: '0' }).limits, { max_audio_minutes: 0 });
 });
 
 test('the per-address rule may set the four speech limits', () => {

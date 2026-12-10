@@ -17,6 +17,11 @@ An anonymous call additionally passes `_anon_guard`: the operator's rule for the
 address (blocked, or its own limit values — `anon_ip_rules`) and the SPEND caps, which read
 tokens and dollars from `llm_usage` rather than counting requests (see the guard's comment).
 
+The anonymous day counter is ONE statement, like `reserve_counter` (it used to read, compare
+and then write, so N requests sent together at `used = limit - 1` all passed). The limits
+that are read from rows a finished request leaves behind (spend, speech) are made exact per
+address by `anon_gate`: one metered request at a time per anonymous address.
+
 `reserve()` is also the scope gate for the paid features, not only a counter: an integration
 credential (chat scopes only) is rejected outright, because "no branch matched" must never mean
 "allowed, unmetered".
@@ -50,7 +55,7 @@ import logging
 from fastapi import HTTPException
 
 from ..db import pool
-from . import settings_store, speech_limits, visitors
+from . import settings_store, speech_limits, upload_limits, visitors
 from .auth import Principal
 
 log = logging.getLogger("cq")
@@ -72,6 +77,14 @@ _KIND = {
     "tts": ("tts", "max_tts_per_day", "tts", None),
     "conversions": ("conversions", "max_conversions_per_day", "convert", 60),
 }
+
+
+def _today() -> dt.date:
+    """The day an anonymous counter belongs to: the UTC date, whatever `TZ` the container
+    gets. The same day `_bucket_label`, the spend caps (`visitors.day_start`) and the speech
+    limits count in; `date.today()` is the process's LOCAL date and would split one visitor's
+    day in two around midnight on a server that is not on UTC."""
+    return dt.datetime.now(dt.timezone.utc).date()
 
 
 def _anon_limit(cfg: dict, max_key: str, default_max: int | None) -> int:
@@ -139,9 +152,12 @@ def _anon_unidentifiable() -> HTTPException:
 #   * every visitor's dollars today (`max_usd_total_per_day`),
 # and before them the operator's rule for the address: blocked, or its own limit values.
 #
-# They read `llm_usage`, which is written AFTER a call returns, so a cap is crossed by at most
-# the one request that was in flight: it stops the NEXT request. That is the honest precision
-# of a meter whose unit is only known when the provider answers.
+# They read `llm_usage`, which is written AFTER a call returns: a cap stops the NEXT request,
+# never the one that crosses it. That is the honest precision of a meter whose unit is only
+# known when the provider answers. For ONE address "the next request" is exact: its metered
+# requests run one at a time (`anon_gate`), so requests sent together cannot all read the
+# same total. Different addresses still run side by side, so the all-visitors total
+# (`max_usd_total_per_day`) can be crossed by one request per address that was in flight.
 def _anon_blocked() -> HTTPException:
     return HTTPException(status_code=403,
                          detail="Access without an account is blocked for your network address.")
@@ -181,7 +197,8 @@ def _with_rule(cfg: dict, rule: dict | None) -> dict:
 
 async def address_settings(anon_key: str) -> dict:
     """The anonymous settings as they apply to this address (its own rule's values win).
-    For the limits that are not counted here: `speech_limits` reads its four from this."""
+    For the limits that are not counted here: `speech_limits` reads its four from this and
+    `upload_limits` its one."""
     return _with_rule(await settings_store.get_anonymous_config(), await visitors.rule_for(anon_key))
 
 
@@ -353,18 +370,26 @@ async def reserve(principal: Principal, kind: str, size_bytes: int = 0) -> None:
             raise HTTPException(status_code=413,
                                 detail=f"Anonymous uploads are limited to {mb} MB. Sign in for more.")
     limit = _anon_limit(cfg, max_key, default_max)
-    today = dt.date.today()
+    if limit < 0:
+        # A negative number in the settings has always refused everything (`used >= limit`);
+        # said here because the statement below would let the day's first request through.
+        raise _anon_exhausted(limit)
+    # Check and count in ONE statement, as `reserve_counter` does: the WHERE sits on the
+    # DO UPDATE, so a row already at the limit is not updated and RETURNING gives no row.
+    # "No row back" is exactly "limit reached", with no read-then-write window for requests
+    # sent together to slip through (N of them at `limit - 1` used to all pass). 0 = no
+    # limit, still counted. The INSERT branch always returns: a first request is never refused.
     async with pool().acquire() as conn:
         used = await conn.fetchval(
-            f"SELECT {col} FROM anon_usage WHERE anon_key = $1 AND day = $2",
-            principal.anon_key, today) or 0
-        if limit and used >= limit:
-            raise _anon_exhausted(limit)
-        await conn.execute(
             f"""
             INSERT INTO anon_usage (anon_key, day, {col}) VALUES ($1, $2, 1)
-            ON CONFLICT (anon_key, day) DO UPDATE SET {col} = anon_usage.{col} + 1, updated_at = now()
-            """, principal.anon_key, today)
+            ON CONFLICT (anon_key, day) DO UPDATE
+                SET {col} = anon_usage.{col} + 1, updated_at = now()
+              WHERE $3::int = 0 OR anon_usage.{col} < $3::int
+            RETURNING {col}
+            """, principal.anon_key, _today(), limit)
+    if used is None:
+        raise _anon_exhausted(limit)
 
 
 # ---- general metering (usage_counters) -------------------------------------
@@ -497,7 +522,7 @@ async def check(principal: Principal, kind: str) -> None:
     async with pool().acquire() as conn:
         used = await conn.fetchval(
             f"SELECT {col} FROM anon_usage WHERE anon_key = $1 AND day = $2",
-            principal.anon_key, dt.date.today()) or 0
+            principal.anon_key, _today()) or 0
     if used >= limit:
         raise _anon_exhausted(limit)
 
@@ -554,6 +579,7 @@ def _unidentified_snapshot(cfg: dict) -> dict:
         "max_conversions_per_day": _anon_limit(cfg, "max_conversions_per_day",
                                                _KIND["conversions"][3]),
         "max_audio_mb": int(cfg.get("max_audio_mb") or 0),
+        "max_audio_minutes": upload_limits.minutes_of(cfg),
         "used": {"analyses": 0, "tts": 0, "conversions": 0},
         "remaining": {"analyses": 0, "tts": 0, "conversions": 0},
     }
@@ -578,7 +604,7 @@ async def snapshot(principal: Principal) -> dict:
     rule = await visitors.rule_for(principal.anon_key)
     blocked = bool(rule and rule["blocked"])
     cfg = _with_rule(cfg, rule)
-    today = dt.date.today()
+    today = _today()
     async with pool().acquire() as conn:
         row = await conn.fetchrow(
             "SELECT analyses, tts, conversions FROM anon_usage "
@@ -601,6 +627,9 @@ async def snapshot(principal: Principal) -> dict:
         "max_tts_per_day": mt,
         "max_conversions_per_day": mc,
         "max_audio_mb": int(cfg.get("max_audio_mb") or 0),
+        # The longest recording one upload may be, in minutes (0 = no limit): the upload box
+        # says it before a file is picked. Additive, like `conversions`.
+        "max_audio_minutes": upload_limits.minutes_of(cfg),
         "used": {"analyses": ua, "tts": ut, "conversions": uc},
         "remaining": {
             "analyses": max(ma - ua, 0) if ma else None,

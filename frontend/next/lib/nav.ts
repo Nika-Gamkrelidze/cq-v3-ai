@@ -14,7 +14,16 @@
    The part after the page is what travels in the URL fragment (`hrefOf`), what a page hands
    back as "where I am" (`<Shell active>`), and what the sidebar hands a page when somebody
    picks a row on the page they are already on (`<Shell onNavigate>`), so no page reloads to
-   change a tab.
+   change a tab. The address bar follows the screen (`urlSteps`): a reload, a bookmark or a
+   copied link opens the screen that was showing, and Back returns to the one before it.
+
+   NOT IN THE TREE, on purpose:
+     * `/copilot` is a reference harness for the chat-site team. It works only with a chat
+       integration key (`cqi_...`) pasted into the page and held in React state; no superadmin,
+       workspace or account session can use it as it is, and nothing in the product links to
+       it. A row in the sidebar would send every operator to a form asking for a secret they
+       should not be carrying in a browser.
+     * `/embed/report` is an iframe for tenants' own sites, opened with a one-time ticket.
 
    Pure on purpose (no React, no storage, no window): `lib/__tests__/nav.test.mts` runs it. */
 
@@ -75,6 +84,66 @@ export function hrefOf(id: string): string {
 
 /** Is `id` the node `root` or something inside it? */
 export const isUnder = (id: string, root: string): boolean => id === root || id.startsWith(root + '/');
+
+/* ---------------- the address bar follows the screen ---------------- */
+
+/** The three parts of `window.location` the arithmetic needs (a plain object in the tests). */
+export interface Place { pathname: string; search: string; hash: string }
+
+/** One change to the address bar: a new history entry, or the current one rewritten. */
+export interface UrlStep { how: 'push' | 'replace'; url: string }
+
+/** Query parameters a page reads ONCE, when it opens, to choose a screen (`/console?tab=users`,
+    `/usage?tab=calls`). Once the fragment says where the page is they would contradict it on
+    the next reload, so they are dropped whenever the fragment is written. Everything else in
+    the query (`tenant` on the workspace page) is kept exactly as it was typed. */
+const SCREEN_PARAMS = ['tab'];
+
+function keptQuery(search: string): string {
+  const kept = search.replace(/^\?/, '').split('&').filter(pair => {
+    if (!pair) return false;
+    let name = pair.split('=')[0];
+    try { name = decodeURIComponent(name); } catch { /* a mangled name is not one of ours */ }
+    return !SCREEN_PARAMS.includes(name);
+  });
+  return kept.length ? `?${kept.join('&')}` : '';
+}
+
+function fragmentOf(hash: string): string {
+  const raw = hash.replace(/^#/, '');
+  try { return decodeURIComponent(raw); } catch { return raw; }
+}
+
+/** What to do to the address bar when a page's screen changed from `from` to `to` (node ids).
+
+    `move` says a person asked for it (a row of the sidebar, a tab, a link): that is a new
+    history entry, so Back returns to the screen they left. Anything the page did by itself
+    (the tab it remembered from last time, a switched-off tab falling back to another) only
+    rewrites the current entry.
+
+    - A node with nothing after the page (`aicfg`, `editor`) has no screens: nothing is
+      written, and a fragment that means something else there (`/ai-config#<client id>`) is
+      never touched.
+    - The address already says `to`: nothing. That is Back, Forward or a followed link, where
+      the browser moved first and the page followed; pushing again would trap Back.
+    - Before a new entry is pushed, the one being left is made to say which screen it was
+      (`/console` becomes `/console#tenants`). Without that, Back would land on an address
+      with no fragment, which tells the page nothing, and the screen would not change. */
+export function urlSteps(at: Place, from: string, to: string, move: boolean): UrlStep[] {
+  const rest = restOf(to);
+  if (!rest) return [];
+  const query = keptQuery(at.search);
+  const sameQuery = query === (at.search === '?' ? '' : at.search);
+  const url = (screen: string) => `${at.pathname}${query}#${screen}`;
+  const here = fragmentOf(at.hash);
+  if (here === rest) return sameQuery ? [] : [{ how: 'replace', url: url(rest) }];
+  if (!move) return [{ how: 'replace', url: url(rest) }];
+  const steps: UrlStep[] = [];
+  const left = pageOf(from) === pageOf(to) ? restOf(from) : '';
+  if (left && (here !== left || !sameQuery)) steps.push({ how: 'replace', url: url(left) });
+  steps.push({ how: 'push', url: url(rest) });
+  return steps;
+}
 
 /* ---------------- the tree ---------------- */
 
@@ -199,6 +268,66 @@ export function withoutNodes(sections: NavSection[], hide: readonly string[]): N
     .filter(s => s.nodes.length > 0);
 }
 
+/* ---------------- what the pages have learned about this session ---------------- */
+
+/* Some rows depend on a fact only one page learns: the workspace page learns that this member
+   may not configure the workspace (no "Ask the KB"), the account page which screens the
+   operator switched off, the public page that the server has no converter. Each tells the
+   frame (`<Shell hide>`), and the frame used to apply it on that page only: on every other
+   page the rows were back. So the frame now keeps what each page said, for the length of the
+   session, and leaves all of it out everywhere. */
+
+/** What is kept (sessionStorage): the lists by page, and whose session they are about. */
+export interface HiddenStore { sig: string; by: Record<string, string[]> }
+
+/** A short fingerprint of a session, to tell "the same session" from "another one" without
+    writing its tokens anywhere new. Not a secret, and nothing can be recovered from it. */
+export function sessionSig(tokens: ReadonlyArray<string>): string {
+  let h = 0x811c9dc5;
+  for (const ch of tokens.join('\n')) {
+    h ^= ch.codePointAt(0) || 0;
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/** Read what was kept. `stored` is whatever came out of storage: anything, or nothing. What
+    was learned about ANOTHER session is dropped whole (the next person to sign in on this tab
+    is not the last one), and a page can only have hidden rows of its own. */
+export function hiddenStore(stored: unknown, sig: string): HiddenStore {
+  const by: Record<string, string[]> = {};
+  const was = stored && typeof stored === 'object' ? stored as Partial<HiddenStore> : null;
+  if (was && was.sig === sig && was.by && typeof was.by === 'object') {
+    for (const [page, list] of Object.entries(was.by)) {
+      if (!Array.isArray(list)) continue;
+      const own = list.filter((id): id is string => typeof id === 'string' && pageOf(id) === page && id !== page);
+      if (own.length) by[page] = own;
+    }
+  }
+  return { sig, by };
+}
+
+/** Every row to leave out while `page` is open. `own` is what this page says NOW; undefined
+    means it does not know yet (its facts arrive after it mounts), and then what it said the
+    last time stands, so the rows do not flash back for a moment on every load. */
+export function hiddenOn(store: HiddenStore, page: string | undefined, own: ReadonlyArray<string> | undefined): string[] {
+  const all = new Set<string>(own || []);
+  for (const [p, list] of Object.entries(store.by)) {
+    if (p !== page || own === undefined) list.forEach(id => all.add(id));
+  }
+  return [...all].sort();
+}
+
+/** The store after `page` said `own`. The same object when nothing changed. */
+export function hiddenAfter(store: HiddenStore, page: string, own: ReadonlyArray<string>): HiddenStore {
+  const next = [...new Set(own)].filter(id => pageOf(id) === page && id !== page).sort();
+  const was = store.by[page] || [];
+  if (was.length === next.length && was.every((id, i) => id === next[i])) return store;
+  const by = { ...store.by };
+  if (next.length) by[page] = next; else delete by[page];
+  return { sig: store.sig, by };
+}
+
 export interface Crumb { id: string; label: string }
 
 /** The way to a node, outermost first: its section, then every node down to it. Empty when
@@ -227,13 +356,50 @@ export function ancestorsOf(sections: NavSection[], id: string): string[] {
   return trailOf(sections, id).slice(1, -1).map(c => c.id);
 }
 
+/** The address, after the page has had its say about a fragment (when it opened, or when the
+    fragment changed under it) and is showing `active`. `urlSteps` covers every time the
+    screen CHANGES; this is for when it did not:
+
+    - The fragment names another screen of this page: the page refused it (a tab that is
+      switched off, one that needs a session, `#kb` with no section). The address is made to
+      name the screen that is showing, so it cannot be bookmarked as something it is not.
+    - No fragment, and it was not a page load: Back onto an entry from before the page had
+      any (`/console`). The screen stays, so the entry is given its name. On a page LOAD an
+      address without a fragment is left as it was typed: `/` stays `/`.
+    - A fragment that is nobody's screen (`/usage#<workspace id>`, a typo) is left alone.
+
+    Always a rewrite of the current entry, never a new one. */
+export function settleSteps(at: Place, active: string, onLoad: boolean): UrlStep[] {
+  const rest = restOf(active);
+  if (!rest) return [];
+  const here = fragmentOf(at.hash);
+  if (!here && onLoad) return [];
+  if (here && here !== rest && !trailOf(FULL_NAV, `${pageOf(active)}/${here}`).length) return [];
+  return urlSteps(at, active, active, false);
+}
+
 /* ---------------- search ---------------- */
 
+/** A named feature inside a screen. `lib/navFeatures.ts` keeps the list; it is described here
+    by its shape so that this file imports nothing. */
+export interface FeatureRow {
+  /** The screen it is on: a node id. */
+  node: string;
+  /** An existing i18n key: the feature's visible heading or label on that screen. */
+  label: string;
+  /** Only the operator is shown it. */
+  operator?: boolean;
+}
+
 export interface NavHit {
+  /** The screen to open: the hit itself, or the screen a feature is on. */
   node: NavNode;
-  /** Label keys of what the node sits under, outermost first (its own label is not in it). */
+  /** Label keys of what the hit sits under, outermost first. For a screen its own label is
+      not in it; for a feature the last one is the screen it is on. */
   trail: string[];
   score: number;
+  /** Set when the hit is a feature ON `node`, not the screen. Its `label` is the hit's name. */
+  feature?: FeatureRow;
 }
 
 const fold = (s: string): string => s.normalize('NFKC').toLowerCase().trim();
@@ -252,43 +418,93 @@ function grade(text: string, term: string): number {
   return best === 1 && term.length < 3 ? 0 : best;
 }
 
-/** Find screens by what they are called or by what is on them.
+/** The features this session can be offered: those on a screen it has (after `buildNav` and
+    the page's own `hide`), and the operator's own only for the operator, who is a superadmin
+    NOT signed into a workspace (the same test the workspace page uses). */
+export function featuresFor<T extends FeatureRow>(
+  sections: NavSection[], who: Who, all: ReadonlyArray<T>,
+): T[] {
+  const have = new Set<string>();
+  const visit = (node: NavNode) => { have.add(node.id); (node.children || []).forEach(visit); };
+  sections.forEach(s => s.nodes.forEach(visit));
+  const operator = who.admin && !who.tenant;
+  return all.filter(f => have.has(f.node) && (!f.operator || operator));
+}
+
+/** Find screens by what they are called or by what is on them, and named features inside them.
 
     `dicts[0]` is the language on screen; the others are searched too, at a lower weight,
     because an operator reading Georgian still types "prices" and a colleague sends the
     English name of a tab. Every word of the query has to match somewhere (the name, the
-    feature words, or the names above the node), so "console users" narrows instead of
-    widening. A name outranks a feature word, which outranks a parent's name, and a match at
-    the start of a word outranks one in the middle of it. Ties keep the sidebar's own order. */
+    feature words, or the names above), so "console users" narrows instead of widening.
+
+    Three ranks, in this order, because a name is what a person types when they know where
+    they are going:
+      1. screens whose own NAME matches a word of the query;
+      2. features whose own name matches one (a feature is never listed for its screen's name
+         alone, or "console" would list everything on the console);
+      3. screens found only by their feature words or by the names above them.
+    Inside a rank a match at the start of a word outranks one in the middle of it, and ties
+    keep the order of the sidebar (of `features`, for features).
+
+    `features` must already be the ones this session has (`featuresFor`). A feature on a
+    screen that is not in `sections`, one with no name in the language on screen, and one
+    called exactly what its screen is called are left out. */
 export function searchNav(
   sections: NavSection[], query: string, dicts: ReadonlyArray<Record<string, string>>, limit = 12,
+  features: ReadonlyArray<FeatureRow> = [],
 ): NavHit[] {
   const terms = fold(query).split(/\s+/).filter(Boolean);
   if (!terms.length) return [];
   const say = (dict: Record<string, string>, key?: string): string => (key && dict[key] ? fold(dict[key]) : '');
 
-  const hits: NavHit[] = [];
-  const visit = (node: NavNode, trail: string[]) => {
-    let total = 0;
+  /** Every word must match one of the candidate's texts. `named`: one matched its own name. */
+  const weigh = (name: string, words: string | undefined, trail: string[]): { total: number; named: boolean } => {
+    let total = 0, named = false;
     for (const term of terms) {
-      let best = 0;
+      let best = 0, byName = 0;
       dicts.forEach((dict, i) => {
-        const own = i === 0 ? 1 : 0.6;                       // the language on screen first
-        best = Math.max(best,
-          grade(say(dict, node.label), term) * 30 * own,
-          grade(say(dict, node.words), term) * 12 * own,
+        const own = i === 0 ? 1 : 0.6;                         // the language on screen first
+        byName = Math.max(byName, grade(say(dict, name), term) * 30 * own);
+        best = Math.max(best, byName,
+          grade(say(dict, words), term) * 12 * own,
           ...trail.map(key => grade(say(dict, key), term) * 4 * own));
       });
-      if (!best) { total = 0; break; }
+      if (!best) return { total: 0, named: false };
+      if (byName) named = true;
       total += best;
     }
-    if (total) hits.push({ node, trail, score: total });
+    return { total, named };
+  };
+
+  const hits: (NavHit & { rank: number })[] = [];
+  const where = new Map<string, { node: NavNode; trail: string[] }>();
+  const visit = (node: NavNode, trail: string[]) => {
+    where.set(node.id, { node, trail });
+    const { total, named } = weigh(node.label, node.words, trail);
+    if (total) hits.push({ node, trail, score: total, rank: named ? 1 : 3 });
     for (const kid of node.children || []) visit(kid, [...trail, node.label]);
   };
   for (const s of sections) for (const node of s.nodes) visit(node, [s.label]);
 
-  // Array.prototype.sort is stable, so equal scores stay in the order of the sidebar.
-  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  const seen = new Set<string>();
+  for (const feature of features) {
+    const at = where.get(feature.node);
+    const name = dicts[0]?.[feature.label];
+    if (!at || !name || fold(name) === say(dicts[0], at.node.label)) continue;
+    const key = `${feature.node}\n${fold(name)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const trail = [...at.trail, at.node.label];
+    const { total, named } = weigh(feature.label, undefined, trail);
+    if (total && named) hits.push({ node: at.node, trail, score: total, feature, rank: 2 });
+  }
+
+  // Array.prototype.sort is stable, so equal hits stay in the order they were found.
+  return hits
+    .sort((a, b) => a.rank - b.rank || b.score - a.score)
+    .slice(0, limit)
+    .map(({ rank: _rank, ...hit }) => hit);
 }
 
 /** Every i18n key the tree needs (names and feature words), for the dictionary test. */

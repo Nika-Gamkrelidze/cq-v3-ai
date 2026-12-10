@@ -209,40 +209,67 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   `/ai-config` (AI setup), `/usage`, `/editor` (audio editor), `/account`, `/copilot`.
 - **Navigation: a left sidebar with search, for everyone signed in** (2026-12-10; `lib/nav.ts`
   the map, `components/Shell.tsx` + `Shell.module.css` the frame, `lib/useHashNav.ts`, search
-  words in `lib/i18n/navWords.ts`). The top bar could not hold the operator's links, and the
-  workspace page stacked three rows under it (page links, 11 workspace tabs, 9 KB sections).
-  Every page now renders inside `<Shell>`. A visitor with no session keeps the top bar
-  (`Header`) and the public page's own tab strip. Any session (operator, workspace user,
-  registered account) gets the sidebar: page, tab and section as ONE tree, and a bar above the
-  page with the trail ("AI Services > Knowledge Base > Import") and, for the operator, the
-  workspace picker. The tab strips of workspace, KB, console, usage, NOC and account are gone;
-  the pages still own their state and their panels stay mounted. Pinned from 900 px wide (an
-  iPad in landscape shows it), a drawer with a menu button below that; it folds away and the
-  choice is remembered (`localStorage cq_side`). **Search** (the box at the top, Ctrl/Cmd+K,
-  arrows + Enter) finds a screen by its name or by a feature on it ("kill switch", "IP",
-  "markup", "PDF"), in all three languages whatever language is on screen. Rules that must not
-  regress:
+  words in `lib/i18n/navWords.ts`, named features in `lib/navFeatures.ts`). The top bar could
+  not hold the operator's links, and the workspace page stacked three rows under it (page
+  links, 11 workspace tabs, 9 KB sections). Every page now renders inside `<Shell>`. A visitor
+  with no session keeps the top bar (`Header`) and the public page's own tab strip. Any session
+  (operator, workspace user, registered account) gets the sidebar: page, tab and section as ONE
+  tree, and a bar above the page with the trail ("AI Services > Knowledge Base > Import") and,
+  for the operator, the workspace picker. The tab strips of workspace, KB, console, usage, NOC
+  and account are gone; the pages still own their state and their panels stay mounted. Pinned
+  from 900 px wide (an iPad in landscape shows it), a drawer with a menu button below that; it
+  folds away and the choice is remembered (`localStorage cq_side`). **Search** (the box at the
+  top, Ctrl/Cmd+K, arrows + Enter) finds screens and named features inside them ("kill
+  switch", "greeting", "markup", "PDF"), in all three languages whatever language is on
+  screen; picking a feature opens its screen and scrolls to it. Rules that must not regress:
   - **`lib/nav.ts` is the only list of screens.** A node's id is its address
     (`workspace/kb/import` is `/workspace#kb/import`). A new tab or section needs a node there
     and a `navk.<id>` line of search words in en/ka/ru. `lib/__tests__/nav.test.mts` reads the
     pages' own `TABS` / `KB_SECTIONS` lists as text and fails when one side has a screen the
     other lacks, so keep those entries one per line in the `{ key: '...', label: '...' }` shape
-    (a `page.tsx` cannot export them: Next refuses extra exports from a page).
+    (a `page.tsx` cannot export them: Next refuses extra exports from a page). `/copilot` (a
+    test harness that needs a pasted key) and `/embed/report` (a page inside another site's
+    iframe) are deliberately not in the tree.
   - **Who sees what is `buildNav(who)`**, from the three session keys, the way the pages decide
     it: a workspace token wins over the admin token for the workspace section and never lists
     *AI providers*; the platform pages need the admin token. The sidebar hides links and
-    grants nothing: every page and every route still checks for itself.
+    grants nothing: every page and every route still checks for itself. A row a page hides
+    (a member's *Ask the KB*) stays hidden on every page for the session
+    (`sessionStorage cq_nav_hide`); a page passes `hide` only once it knows.
+  - **The address follows the screen.** `Shell` writes the fragment whenever a page's `active`
+    changes (`urlSteps` in `lib/nav.ts`): a person's move is a new history entry (the click
+    handler says so with `userMove()` from `lib/useHashNav.ts`), the page's own change rewrites
+    the current one, and where a page starts is not written. Pages read the fragment with
+    `useHashNav` (the workspace page has its own listener) and never write it; Back and
+    Forward arrive as `hashchange`. `?tab=` is dropped once the fragment says it and `?tenant=`
+    is kept. `/usage#<uuid>` and `/ai-config#<client_id>` still work (a uuid is not a screen).
+    A fragment naming a screen the page refused is corrected (`settleSteps`).
   - **A row of the page you are on does not reload it** (`onNavigate`; a half-filled form in
-    another tab survives). A row of another page is a real link (`/console#users`). Pages read
-    the fragment with `useHashNav` and remove it; the workspace page keeps its own handling
-    (`#rubric`, `#kb/import`, `?tenant=`), and `/usage#<uuid>`, `/usage?tab=...&ip=...`,
-    `/console?tab=...` and `/ai-config#<client_id>` work as before.
+    another tab survives) and the page scrolls to its top. A row of another page is a real
+    link (`/console#users`).
+  - **Named features** (`lib/navFeatures.ts`): a row is `{node, label}`, where the label is an
+    EXISTING i18n key that is the visible heading on that screen, and `operator: true` marks
+    what only the operator sees. `navFeatures.test.mts` fails a key or a screen that does not
+    exist. Picking one opens the screen and looks for about 3 s for the element with that text
+    in any language, opens a closed `<details>`, scrolls it under the bar and rings it; across
+    pages through `sessionStorage cq_nav_find`. A feature that is not on the page right now is
+    not an error.
   - **No flash of the wrong frame:** an inline script in `app/layout.tsx` stamps
     `html[data-nav]` (`side` | `top`) and `data-side` before the first paint; `<html>` carries
     `suppressHydrationWarning` for exactly that. `globals.css` hides `.app-header` and
-    `.page-tabs` under `data-nav="side"`.
-  - **Search needs every word to match**, ranks a name above a feature word above a parent's
-    name, and a word of one or two letters must start a word ("ip" is not "transcr-ip-tion").
+    `.page-tabs` under `data-nav="side"`. After that the frame follows the session by itself:
+    sign-in, sign-out and an expired token call `sessionChanged()` (`lib/session.ts`) and
+    `Shell` reads the three keys again. No page remounts `Shell` with a `key`.
+  - **The drawer** (below 900 px) makes the page behind it `inert`, locks its scroll with
+    `html[data-drawer] body`, and gives focus back to the menu button when it closes.
+    `data-drawer` also tells a page's own key handler (the editor's Escape) to stand down, and
+    Ctrl/Cmd+K does nothing while a dialog (`.cq-modal-bg`) is open.
+  - **Search needs every word to match.** Rank: screens by name, then features by name, then
+    screens by a search word. A word of one or two letters must start a word ("ip" is not
+    "transcr-ip-tion").
+  - **A width rule that says `100vw` is wrong beside the pinned sidebar.** The tenants table's
+    sub-panel (`.table-wrap .sub` in `globals.css`) subtracts `--side-w` under
+    `data-nav="side"`; a new rule of that kind has to do the same.
 - **Single sign-in** with admin routing; superadmin creds validated server-side.
 - **Auto-deploy webhook** (push to `main` → server pulls + rebuilds). See §5.
 - **Multi-provider AI** (`services/ai_registry.py`, `ai_resolve.py`, `providers/*`). A registry of
@@ -575,6 +602,15 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   public form translates it and shows a live count under the text box ("68 / 333 characters ·
   1,000 left today") from `GET /limits` → `speech`. The console shows the rate in use
   (`GET /admin/anonymous/speech-rate`).
+  **Recording length for visitors** (same day, later; `services/upload_limits.py`): one more
+  anonymous limit, `max_audio_minutes` (0 = off, also settable in an address rule), the longest
+  recording one upload may be. It is asked at `/transcribe`, `/analyze`, `/sentiment` and
+  `/recordings` BEFORE the day's unit is reserved. Refusals are JSON: `upload_too_long` (413,
+  with `limit_minutes` and `seconds`) and `upload_length_unknown` (400). The converter is not
+  limited by length (it pays no provider). The public page offers the upload panels only to
+  signed-in accounts, so today this limit meets visitors who call the API directly; the page's
+  hint and translated refusals (`stt.maxminutes`, `stt.err.upload_*`) appear only if a visitor
+  is ever given those panels.
 - **CRM analyser — fill the customer's CRM form from a call** (`services/crm_form.py` the
   definition and its rules, `crm_extract.py` the fill, `crm_store.py`, `crm_xlsx.py`,
   `crm_presets.py`, `routers/crm.py`, `db/crm.sql`; format reference **`docs/CRM_FORMS.md`**).
@@ -768,7 +804,8 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   shortest spelling (`visitors.norm_ip`), and one that neither blocks nor sets a limit is
   refused. **Addresses are personal data and are erased after 90 days**
   (`visitors.IP_KEEP_DAYS`, owner's decision; `visitors.purge_ips` in the worker's
-  `retention_purge`): from usage rows, recordings, TTS requests and accounts (set NULL), and
+  `retention_purge`): from usage rows, recordings, TTS requests, converter batches
+  (`convert_batches.anon_key`) and accounts (set NULL), and
   the sign-in history, the per-address day counters (`anon_usage`) and sign-up counters (rows
   deleted). Tokens and cost stay. An operator's rule is not a visitor's trace and is kept until
   removed. `visitors.sql` is applied BEFORE `pricing.sql`, and the worker waits for
@@ -789,6 +826,28 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   `decide`; the route and the `/limits` snapshot both go through `clip_chars_limit`, the
   console's hint mirrors it (`logic.ts::clipCharsLimit`) and receives the rate UNROUNDED (a
   rounded 16.7 promised 334 characters where the server allows 333).
+- **Requests sent together by one anonymous address** (`services/anon_gate.py`,
+  `limits.reserve`; from an independent review of the first version, 2026-12-10). The anonymous
+  day counter is ONE statement (`INSERT ... ON CONFLICT DO UPDATE ... WHERE $3 = 0 OR col < $3
+  RETURNING`; no row back is the 429, 0 = no limit and still counted, the day is the UTC
+  date), never read-then-write: twenty parallel requests used to pass a limit of three. Every
+  anonymous door that pays a provider (`/tts`, `/transcribe`, `/analyze`, `/sentiment`,
+  `/recordings`; the streaming upload hands its turn to the stream with `keep`) runs one
+  request at a time per address and unlocks only after `llm.usage_settled()` (at most 5 s), so
+  a second request waits and then reads the first one's spend. The gate is in-process (ONE
+  uvicorn worker, like the Briano lock), signed-in callers never take it, and different
+  addresses run side by side, so `max_usd_total_per_day` can still overshoot by one request per
+  address in flight. The handlers wrap their bodies in `async with anon_gate.turn(principal)`
+  instead of a `yield` dependency: `fastapi` is unpinned and its exit timing differs by version.
+- **Upload length for visitors, rules that must not regress** (`services/upload_limits.py`).
+  The length is MEASURED: ffmpeg walks the packets (`-c copy -f null`, decoding only if that
+  fails), because the header is wrong for a browser's WebM, a cut MP3 and a VBR MP3. One second
+  of grace (an encoder pads the last frame), one 20 s clock, two measurements at once per
+  process. While the limit is on, a file whose length cannot be read is REFUSED
+  (`upload_length_unknown`): letting it through would make an unreadable container the way
+  around the limit. Nothing is measured for a caller who is refused anyway, and a file over
+  `max_audio_mb` is left to the existing 413. The rule itself is one pure function, `decide`.
+  Whole minutes only. Accounts, workspaces and the operator are not limited by it.
 - **NOC rules that must not regress** (`services/noc.py`, `worker.py::_heartbeat`). The worker
   writes `worker_heartbeat` after every duty iteration — successes at most every 30 s (the 5 s
   `apply_accepted_proposals` tick would otherwise write constantly), failures always — and never
@@ -1248,8 +1307,7 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   instance (console form and rule dialog, Visitors, Users + sign-in history, `/usage` by
   address, the public form's count and both refusal paths). **Not done:** all four start at 0
   (off); the seconds limit is an estimate until 20 clips have been generated after the deploy
-  (clips stored before it have no measured length); no limit on the LENGTH of a recording a
-  visitor uploads for analysis (only its size in MB); the limits do not apply to registered
+  (clips stored before it have no measured length); the limits do not apply to registered
   accounts.
 - **2026-12-10 (navigation) — a left sidebar with search replaces the top navigation for
   signed-in users.** The owner sent the operator's workspace page on an iPad: nine links in the
@@ -1258,10 +1316,29 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   describes. Looked at in a browser on a local instance as the operator and as a registered
   account: 1280 / 1000 / 375 px wide, dark and light, en / ka / ru, fold and pin, search by
   keyboard across pages, switching inside a page without a reload, sign-out back to the
-  visitor's top bar. **Not done:** not looked at in a browser as a workspace (tenant) user
-  (`buildNav` is tested); `/copilot` and the embedded report are not in the tree; the search
-  finds screens, not single settings or records; moving inside a page does not write the URL
-  (the old tabs did not either), so a reload opens the page's first screen.
+  visitor's top bar. What this first version left open was finished the same evening (next
+  entry).
+- **2026-12-10 (evening) — the same day's work, finished by parallel agents and reviewed.**
+  The owner asked to finish the open items fast and deploy. Three builders worked in one tree
+  with separate files and two reviewers read the two commits cold. Built: the recording-length
+  limit (§3, §4); the address follows the screen, and search finds named features and scrolls
+  to them (§3, 175 features in `lib/navFeatures.ts`). The reviews confirmed four defects in the
+  anonymous limits (parallel requests passed every cap; the day counter was read-then-write;
+  the 90-day erase missed `convert_batches.anon_key`; `visitors.user_spend` could not use its
+  partial index) and ten in the navigation (no scroll to top on an in-page move; the frame did
+  not follow sign-in and sign-out by itself; the drawer left the page behind it reachable and
+  scrolling; Ctrl+K on other keyboard layouts and over dialogs; and smaller ones). All fixed
+  with tests. Looked at in a browser on a local instance as the operator, as a workspace
+  member and as a visitor: the address on every move, Back and Forward, a reload on a
+  fragment, `?tab=` and `?ip=` links, a feature picked on the same page and across pages, the
+  phone drawer, the member's sidebar (no *Ask the KB*, no *AI providers*, no platform pages),
+  the new field saved from the console, and a 95 s file refused at a 1-minute limit without
+  costing a unit. **Not done:** `max_audio_minutes` starts at 0 (off); the gate does not bound
+  how many requests of one address may wait; a request cancelled during the provider call
+  leaves no usage row, so the caps never see its cost; a fragment that names no screen at all
+  (`/console#typo`) is left as typed; the search finds screens and named headings, not single
+  records; the feature list is hand-kept (a renamed heading needs its row changed, the test
+  only checks the key exists).
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.

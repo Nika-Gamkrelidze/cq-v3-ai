@@ -40,13 +40,13 @@ from pathlib import Path
 
 from fastapi import (APIRouter, Depends, File, Form, HTTPException, Query, Request,
                      UploadFile)
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from ..db import pool
-from ..services import (ai_resolve, analysis, attribution, factcheck, limits, llm, media,
+from ..services import (ai_resolve, analysis, anon_gate, attribution, factcheck, limits, llm, media,
                         playable, scoring, scoring_store, segments, semantic, sentiment_config,
-                        settings_store, summarise, voice)
+                        settings_store, summarise, upload_limits, voice)
 from ..services import transcription as transcription_svc
 from ..services.auth import Principal, client_ip, resolve_principal
 # One definition of "who owns this row", shared with the legacy upload routes rather than
@@ -415,6 +415,16 @@ async def upload_recording(request: Request, file: UploadFile = File(...),
     """tenant | user | anonymous. Store the bytes, transcribe, build the timeline, park the
     row `ready`. `?stream=1` narrates the same work over SSE (`stage`, `done` | `error`)."""
     _require(principal, ("tenant", "user", "anonymous"), "upload a recording")
+    # One metered request at a time per anonymous address (services/anon_gate.py): held
+    # from the first check until this request's usage rows are written. With `?stream=1`
+    # the work happens while the response is read, so the stream keeps the turn. Nobody
+    # else waits.
+    async with anon_gate.turn(principal) as turn:
+        return await _upload_recording(request, file, as_stream, transcription, principal, turn)
+
+
+async def _upload_recording(request: Request, file: UploadFile, as_stream: int,
+                            transcription: str | None, principal: Principal, turn):
     # The door before the till (`limits.check`): buffering 100 MB for somebody whose allowance
     # ran out hours ago is exactly the cost this meter exists to refuse, and `reserve()` can
     # only run once the size is known — i.e. after the read. Same order convert.py uses.
@@ -423,6 +433,11 @@ async def upload_recording(request: Request, file: UploadFile = File(...),
         principal.client_id, transcription_svc.parse_override(transcription))
     audio = await _read_upload(file)
     cfg = await _settings("stt")
+    # How long a recording an anonymous visitor may upload (services/upload_limits.py). Asked
+    # BEFORE the day's unit is reserved, so a refused file costs the visitor nothing.
+    refusal = await upload_limits.check(principal, audio, file.filename, file.content_type)
+    if refusal:
+        return JSONResponse(status_code=refusal["status"], content=refusal["body"])
     await limits.reserve(principal, "analyses", len(audio))
     job_id = await analysis.create_job(
         filename=file.filename, content_type=file.content_type, size_bytes=len(audio),
@@ -439,7 +454,7 @@ async def upload_recording(request: Request, file: UploadFile = File(...),
             except asyncio.CancelledError:
                 await _abandon([job_id])
                 raise
-        return _sse_response(_stream(request, run))
+        return _sse_response(anon_gate.keep(turn, _stream(request, run)))
     try:
         return await _ingest(job_id, audio, file.filename, file.content_type, cfg,
                              stt_settings=stt_settings, client_id=principal.client_id)

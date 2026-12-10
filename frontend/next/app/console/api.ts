@@ -220,6 +220,8 @@ export interface AnonLimits {
   enabled?: boolean;
   max_analyses_per_day?: number;
   max_audio_mb?: number;
+  /** The longest recording a visitor may upload, in minutes. 0 = no limit. */
+  max_audio_minutes?: number;
   max_tts_per_day?: number;
   max_conversions_per_day?: number;
   max_tokens_per_day?: number;

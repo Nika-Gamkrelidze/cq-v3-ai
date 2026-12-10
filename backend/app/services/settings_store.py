@@ -212,6 +212,10 @@ ANON_DEFAULTS = {
     "enabled": True,
     "max_analyses_per_day": 3,
     "max_audio_mb": 10,
+    # The longest recording one upload may be, in minutes (services/upload_limits.py). 0 = no
+    # limit. The MB limit above bounds the size; a phone call in a telephony codec fits more
+    # than an hour in 10 MB, and speech-to-text is paid for by the length.
+    "max_audio_minutes": 0,
     "max_tts_per_day": 10,
     # Files a day through the audio converter. 60 was the built-in cap before the console had
     # a field for it (limits._KIND), so the default changes nothing.

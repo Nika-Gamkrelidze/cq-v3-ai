@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Shell from '@/components/Shell';
 import { restOf } from '@/lib/nav';
 import { readSession } from '@/lib/session';
-import { useHashNav } from '@/lib/useHashNav';
+import { useHashNav, userMove } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
 import CallsTab from './CallsTab';
 import ConversationsTab from './ConversationsTab';
@@ -71,15 +71,19 @@ export default function UsagePage() {
 
     // The AI-setup console links here as /usage#<client_id>. Honoured once, on the overview —
     // the view that answers "what did this workspace spend" — and then removed from the URL,
-    // so a reload after clearing the filter does not quietly put it back.
+    // so a reload after clearing the filter does not quietly put it back. What replaces it is
+    // the view the link opened: the fragment is the screen (see `useHashNav` below), and the
+    // hook that reads it runs straight after this effect, so the view is also remembered.
     const hash = window.location.hash.slice(1);
     if (UUID.test(hash)) {
       setFilters(f => ({ ...f, client_id: hash.toLowerCase() }));
       setTab('overview');
-      history.replaceState(null, '', window.location.pathname + window.location.search);
+      history.replaceState(null, '', `${window.location.pathname}${window.location.search}#overview`);
     }
-    // The console's visitors list links here as /usage?tab=calls&ip=<address>. Honoured once
-    // and removed from the URL, for the same reason as the hash above.
+    // The console's visitors list links here as /usage?tab=calls&ip=<address>. The address
+    // filter is honoured once and removed from the URL, for the same reason as the workspace
+    // above; the view moves from the query to the fragment, where it stays true on a reload.
+    // A fragment that is already there wins over `?tab=` (the hook below reads it next).
     const params = new URLSearchParams(window.location.search);
     const ip = (params.get('ip') || '').trim();
     const wantTab = params.get('tab');
@@ -89,7 +93,8 @@ export default function UsagePage() {
       params.delete('ip');
       params.delete('tab');
       const rest = params.toString();
-      history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''));
+      const view = window.location.hash.length > 1 ? window.location.hash : isTab(wantTab) ? `#${wantTab}` : '';
+      history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + view);
     }
     setReady(true);
   }, []);
@@ -100,12 +105,10 @@ export default function UsagePage() {
   }, []);
 
   // After the effect above on purpose: `#<workspace id>` is that effect's, and it has already
-  // taken it out of the address by the time this one looks.
-  useHashNav(fragment => {
-    if (!isTab(fragment)) return false;
-    choose(fragment);
-    return true;
-  });
+  // taken it out of the address by the time this one looks. A view's own fragment
+  // (`/usage#prices`) stays in the address: the frame keeps it in step with the view, so a
+  // reload opens it and Back and Forward arrive here.
+  useHashNav(fragment => { if (isTab(fragment)) choose(fragment); });
   /** A row of this page picked in the sidebar: the node id is `usage/<view>`. */
   const onNavigate = useCallback((id: string) => {
     const key = restOf(id);
@@ -131,7 +134,7 @@ export default function UsagePage() {
     );
   }
 
-  const props: TabProps = { filters, onFilter, onPrices: () => choose('prices'), t };
+  const props: TabProps = { filters, onFilter, onPrices: () => { userMove(); choose('prices'); }, t };
 
   return (
     <Shell tag="Console" page="usage" active={`usage/${tab}`} onNavigate={onNavigate}>

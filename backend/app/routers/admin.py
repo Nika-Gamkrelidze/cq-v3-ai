@@ -321,6 +321,9 @@ class AnonPatch(BaseModel):
     enabled: bool | None = None
     max_analyses_per_day: int | None = None
     max_audio_mb: int | None = None
+    # The longest recording a visitor may upload, in minutes (services/upload_limits.py).
+    # 0 = no limit.
+    max_audio_minutes: int | None = Field(default=None, ge=0)
     max_tts_per_day: int | None = None
     # 2026-12-10: the converter's daily cap (was a built-in 60 with no field), and what a
     # visitor may COST: tokens and dollars per address per day, and dollars for all visitors

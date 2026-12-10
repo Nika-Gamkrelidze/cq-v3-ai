@@ -6,9 +6,10 @@ configured limits; tenants get their knowledge base injected as RAG context.
 import json
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
 
 from ..db import pool
-from ..services import analysis, limits, sentiment, voice
+from ..services import analysis, anon_gate, limits, sentiment, upload_limits, voice
 from ..services import transcription as transcription_svc
 from ..services.auth import Principal, client_ip, resolve_principal
 
@@ -46,6 +47,14 @@ async def analyze_audio(request: Request, file: UploadFile = File(...),
     with any subset of language_code / diarize / keyterms / audio_format, applied over the
     settings resolved for this workspace FOR THIS FILE ONLY. It is parsed before anything is
     spent, so a typo costs a 400 rather than a quota unit."""
+    # One metered request at a time per anonymous address (services/anon_gate.py): held
+    # from the first check until this request's usage rows are written. Nobody else waits.
+    async with anon_gate.turn(principal):
+        return await _analyze_audio(request, file, transcription, principal)
+
+
+async def _analyze_audio(request: Request, file: UploadFile, transcription: str | None,
+                         principal: Principal):
     stt_settings = await transcription_svc.resolve(
         principal.client_id, transcription_svc.parse_override(transcription))
     audio = await file.read()
@@ -53,6 +62,12 @@ async def analyze_audio(request: Request, file: UploadFile = File(...),
         raise HTTPException(status_code=400, detail="Empty upload")
     if len(audio) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="Audio file exceeds 100 MB limit")
+
+    # How long a recording an anonymous visitor may upload (services/upload_limits.py). Asked
+    # BEFORE the day's unit is reserved, so a refused file costs the visitor nothing.
+    refusal = await upload_limits.check(principal, audio, file.filename, file.content_type)
+    if refusal:
+        return JSONResponse(status_code=refusal["status"], content=refusal["body"])
 
     await limits.reserve(principal, "analyses", len(audio))
 
@@ -83,6 +98,14 @@ async def transcribe_audio(request: Request, file: UploadFile = File(...),
     Metered on the same `analyses` bucket so an operator keeps one daily dial for "audio a
     stranger may send us", and retained under the same rule as every other anonymous upload.
     """
+    # One metered request at a time per anonymous address (services/anon_gate.py): held
+    # from the first check until this request's usage rows are written. Nobody else waits.
+    async with anon_gate.turn(principal):
+        return await _transcribe_audio(request, file, transcription, principal)
+
+
+async def _transcribe_audio(request: Request, file: UploadFile, transcription: str | None,
+                            principal: Principal):
     stt_settings = await transcription_svc.resolve(
         principal.client_id, transcription_svc.parse_override(transcription))
     audio = await file.read()
@@ -90,6 +113,12 @@ async def transcribe_audio(request: Request, file: UploadFile = File(...),
         raise HTTPException(status_code=400, detail="Empty upload")
     if len(audio) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="Audio file exceeds 100 MB limit")
+
+    # How long a recording an anonymous visitor may upload (services/upload_limits.py). Asked
+    # BEFORE the day's unit is reserved, so a refused file costs the visitor nothing.
+    refusal = await upload_limits.check(principal, audio, file.filename, file.content_type)
+    if refusal:
+        return JSONResponse(status_code=refusal["status"], content=refusal["body"])
 
     await limits.reserve(principal, "analyses", len(audio))
 

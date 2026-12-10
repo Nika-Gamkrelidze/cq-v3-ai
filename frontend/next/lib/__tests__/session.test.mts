@@ -215,6 +215,28 @@ test('a 200 that is not JSON is still reported, not returned as null', async () 
   });
 });
 
+test('a refusal with a machine code carries the code and its numbers beside the sentence', async () => {
+  signedIn({ admin: 'A' });
+  serve(() => new Response(JSON.stringify({
+    detail: 'Without an account a recording can be up to 5 minutes long; this one is 12 min 34 s.',
+    code: 'upload_too_long', limit_minutes: 5, seconds: 754, note: 'not a number',
+  }), { status: 413 }));
+  await assert.rejects(apiGet('/admin/tenants', { scope: 'admin' }), (e: unknown) => {
+    assert.ok(e instanceof ApiError);
+    assert.equal(e.status, 413);
+    assert.match(e.detail || '', /5 minutes/);                 // still the server's sentence
+    assert.deepEqual(e.refusal, { code: 'upload_too_long', numbers: { limit_minutes: 5, seconds: 754 } });
+    return true;
+  });
+  // No code, no refusal: an ordinary error is unchanged.
+  serve(() => new Response(JSON.stringify({ detail: 'That slug is taken.' }), { status: 409 }));
+  await assert.rejects(apiGet('/admin/tenants', { scope: 'admin' }), (e: unknown) => {
+    assert.ok(e instanceof ApiError);
+    assert.equal(e.refusal, undefined);
+    return true;
+  });
+});
+
 test("the server's own words survive; status 0 means nothing answered", async () => {
   signedIn({ admin: 'A' });
   serve(() => new Response(JSON.stringify({ detail: 'That slug is taken.' }), { status: 409 }));

@@ -20,8 +20,11 @@ the clip being asked for is estimated. A limit in seconds is therefore "about", 
 sentence that reaches a visitor or an operator says so.
 
 A refusal here costs the visitor nothing: `routers/tts.py` asks before it reserves the day's
-clip. The day is UTC, like every other anonymous counter. The checks read, they do not lock:
-two requests sent at the same instant can both pass a daily limit by one clip.
+clip. The day is UTC, like every other anonymous counter. The checks read what finished
+clips left in `tts_requests`; they do not lock. What makes a daily limit hold for requests
+sent at the same instant is `anon_gate`: `/tts` runs one request at a time per anonymous
+address, from this check until the clip's row is written, so the second request reads the
+first one's clip. Different addresses run side by side; each has its own limits.
 """
 from __future__ import annotations
 
