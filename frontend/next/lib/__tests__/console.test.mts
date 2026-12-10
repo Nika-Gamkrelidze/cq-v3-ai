@@ -578,4 +578,3 @@ test('the per-address rule may set the four speech limits', () => {
     assert.ok(keys.includes(k), k);
   }
 });
-

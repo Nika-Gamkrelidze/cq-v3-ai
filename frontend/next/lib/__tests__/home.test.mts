@@ -291,4 +291,3 @@ test('speechRefusalKey: only the speech codes are translated here', () => {
   assert.equal(speechRefusalKey('model_unavailable'), null);
   assert.equal(speechRefusalKey(undefined), null);
 });
-

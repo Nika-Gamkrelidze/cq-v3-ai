@@ -137,4 +137,3 @@ export const SPEECH_CODES = ['tts_text_too_long', 'tts_clip_too_long', 'tts_dail
 export function speechRefusalKey(code: unknown): string | null {
   return (SPEECH_CODES as readonly unknown[]).includes(code) ? `tts.err.${code as string}` : null;
 }
-
