@@ -1,7 +1,9 @@
 'use client';
-import { useEffect, useState } from 'react';
-import Header from '@/components/Header';
+import { useCallback, useEffect, useState } from 'react';
+import Shell from '@/components/Shell';
+import { restOf } from '@/lib/nav';
 import { readSession } from '@/lib/session';
+import { useHashNav } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
 import { SIGN_IN, SessionExpired, adminGet } from './api';
 import AiProvidersTab from './AiProvidersTab';
@@ -42,7 +44,14 @@ import VoicesTab from './VoicesTab';
 
    `?tab=<key>` opens the console on a tab. The AI setup page links to `?tab=ai` so an operator
    who needs a connection that does not exist yet lands on the table that creates one, not on
-   Tenants. It is read once at boot and not written back — the tab strip is not a router.
+   Tenants. It is read once at boot and not written back — the tab list is not a router.
+
+   THE TABS ARE ROWS OF THE SIDEBAR now (`components/Shell.tsx`, the tree in `lib/nav.ts`), not
+   a strip on this page: thirteen pills wrapped to three rows on a tablet. `TABS` below is still
+   the list of what exists here and in which order; `lib/nav.ts` repeats it for the sidebar and
+   `lib/__tests__/nav.test.mts` reads this file and fails when the two disagree, so keep each
+   entry on one line in the `{ key: '…', label: '…' }` shape. `/console#<key>` is how the
+   sidebar opens a tab from another page.
 
    Re-translation needs no help here. The legacy page listened for `cq:lang` and re-ran six
    render functions by hand, because its tables were built as HTML strings that `applyI18n`
@@ -72,6 +81,8 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'bot', label: 'adm.bot' },
 ];
 
+const isTab = (v: string): v is TabKey => TABS.some(x => x.key === v);
+
 type Phase = 'boot' | 'ready' | 'down';
 
 export default function ConsolePage() {
@@ -95,7 +106,7 @@ export default function ConsolePage() {
   useEffect(() => {
     if (!readSession().admin) { location.replace(SIGN_IN); return; }
     const want = new URLSearchParams(location.search).get('tab');
-    if (want && TABS.some(x => x.key === want)) setTab(want as TabKey);
+    if (want && isTab(want)) setTab(want);
     let live = true;
     adminGet('/admin/settings')
       .then(() => { if (live) setPhase('ready'); })
@@ -106,10 +117,20 @@ export default function ConsolePage() {
     return () => { live = false; };
   }, []);
 
+  useHashNav(fragment => {
+    if (!isTab(fragment)) return false;
+    setTab(fragment);
+    return true;
+  });
+  /** A row of this page picked in the sidebar: the node id is `console/<tab>`. */
+  const onNavigate = useCallback((id: string) => {
+    const key = restOf(id);
+    if (isTab(key)) setTab(key);
+  }, []);
+
   if (phase !== 'ready') {
     return (
-      <>
-        <Header tag="Console" />
+      <Shell tag="Console" page="console" active={`console/${tab}`}>
         <main className="console">
           {phase === 'down' ? (
             <div className="card" style={{ textAlign: 'center' }}>
@@ -120,30 +141,13 @@ export default function ConsolePage() {
             </div>
           ) : null}
         </main>
-      </>
+      </Shell>
     );
   }
 
   return (
-    <>
-      <Header tag="Console" />
+    <Shell tag="Console" page="console" active={`console/${tab}`} onNavigate={onNavigate}>
       <main className="console">
-        <div className="tabs" role="tablist">
-          {TABS.map(x => (
-            <button
-              key={x.key}
-              type="button"
-              role="tab"
-              aria-selected={tab === x.key}
-              aria-controls={`panel-${x.key}`}
-              className={`tab${tab === x.key ? ' active' : ''}`}
-              onClick={() => setTab(x.key)}
-            >
-              {t(x.label)}
-            </button>
-          ))}
-        </div>
-
         <Panel id="tenants" tab={tab}><TenantsTab /></Panel>
         {/* Mounted on activation, like the bot tabs, for a second reason on top of theirs: the
             health tab POLLS, and its timers must stop when nobody is looking at them. */}
@@ -171,7 +175,7 @@ export default function ConsolePage() {
         </Panel>
         <Panel id="bot" tab={tab}>{tab === 'bot' ? <BotControlTab /> : null}</Panel>
       </main>
-    </>
+    </Shell>
   );
 }
 
@@ -182,7 +186,6 @@ function Panel({ id, tab, children }: { id: TabKey; tab: TabKey; children: React
   return (
     <section
       id={`panel-${id}`}
-      role="tabpanel"
       className={`panel${tab === id ? ' active' : ''}`}
     >
       {children}

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import Header from '@/components/Header';
+import Shell from '@/components/Shell';
 import { Select } from '@/components/ui/Select';
 import { toast } from '@/components/ui/Toast';
 import { apiGet, apiMessage, apiSend, readSession } from '@/lib/session';
@@ -126,27 +126,25 @@ export default function AiConfigPage() {
       tn.name.toLowerCase().includes(needle) || (tn.slug || '').toLowerCase().includes(needle));
   }, [tenants, q]);
 
-  if (!ready) return <><Header tag="Console" /><main /></>;
+  if (!ready) return <Shell tag="Console" page="aicfg" active="aicfg"><main /></Shell>;
 
   if (!isOperator) {
     return (
-      <>
-        <Header tag="Console" />
+      <Shell tag="Console" page="aicfg">
         <main className="narrow">
           <div className="card">
             <p className="lead">{t('aicfg.adminonly')}</p>
             <div className="actions"><a className="ghost" href="/tenant.html">{t('nav.signin')}</a></div>
           </div>
         </main>
-      </>
+      </Shell>
     );
   }
 
   const open = openId ? tenants?.find(tn => tn.id === openId) : null;
 
   return (
-    <>
-      <Header tag="Console" />
+    <Shell tag="Console" page="aicfg" active="aicfg">
       <main className="console">
         <div style={{ marginBottom: 18 }}>
           <h1 style={{ margin: 0, fontSize: 'clamp(24px,4vw,32px)' }}>{t('aicfg.title')}</h1>
@@ -243,7 +241,7 @@ export default function AiConfigPage() {
           </>
         )}
       </main>
-    </>
+    </Shell>
   );
 }
 

@@ -21,10 +21,12 @@
    this page runs at scope `'user'`, which is what attaches it. */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import Header from '@/components/Header';
+import Shell from '@/components/Shell';
 import { Workbench, type Feature, type WorkbenchHandle } from '@/components/Workbench';
 import { toast } from '@/components/ui/Toast';
+import { restOf } from '@/lib/nav';
 import { ApiError, apiGet } from '@/lib/session';
+import { useHashNav } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
 import { ConvertPanel } from './ConvertPanel';
 import { Gate, type Me } from './Gate';
@@ -37,6 +39,9 @@ import type { GateMessage, Limits } from './types';
 
 type TabName = 'analyse' | 'tts' | 'convert' | 'history' | 'rubric' | 'profile';
 
+/* The account's screens. They are rows of the sidebar (`components/Shell.tsx`; the tree is
+   `lib/nav.ts`, and `lib/__tests__/nav.test.mts` reads this list and fails when the two
+   disagree, so keep each entry on one line). `/account#<name>` opens one from another page. */
 const TABS: { name: TabName; icon: string; key: string }[] = [
   { name: 'analyse', icon: '🎧', key: 'tab.analyze' },
   { name: 'tts', icon: '🗣', key: 'tab.tts' },
@@ -53,6 +58,8 @@ const TABS: { name: TabName; icon: string; key: string }[] = [
    3 deletes them, and a redirect into a file that is about to disappear is a dead end for the
    one credential that has no other way in. */
 const AFTER_LOGIN = { admin: '/console', tenant: '/workspace' } as const;
+
+const isTabName = (v: string): v is TabName => TABS.some(x => x.name === v);
 
 export default function AccountPage() {
   const { t } = useI18n();
@@ -165,6 +172,26 @@ export default function AccountPage() {
     if (!visible[tab]) setTab(firstVisibleTab());
   }, [visible, tab, firstVisibleTab]);
 
+  /* ---------------- the sidebar ---------------- */
+
+  /** The screens an operator switched off for this account are not rows of the sidebar. */
+  const hidden = useMemo(
+    () => TABS.filter(x => !visible[x.name]).map(x => `account/${x.name}`),
+    [visible],
+  );
+  const onNavigate = useCallback((id: string) => {
+    const name = restOf(id);
+    if (isTabName(name)) showTab(name);
+  }, [showTab]);
+  /* `#rubric` is also what the workbench's "edit the rubric" link points at; the click handler
+     below keeps that one from touching the address at all, and this catches every other way
+     of arriving at a fragment. */
+  useHashNav(fragment => {
+    if (!isTabName(fragment)) return false;
+    showTab(fragment);
+    return true;
+  });
+
   /* ---------------- entering and leaving ---------------- */
 
   const whoLabel = me ? (me.display_name || me.email) : '';
@@ -252,8 +279,14 @@ export default function AccountPage() {
   const panel = (name: TabName) => `panel${visible[name] && tab === name ? ' active' : ''}`;
 
   return (
-    <>
-      <Header key={navEpoch} tag="Account" />
+    <Shell
+      key={navEpoch}
+      tag="Account"
+      page="account"
+      active={signedIn ? `account/${tab}` : ''}
+      onNavigate={signedIn ? onNavigate : undefined}
+      hide={hidden}
+    >
       <main className="console">
         {!signedIn ? (
           <Gate
@@ -270,21 +303,6 @@ export default function AccountPage() {
                 fails is stated once, at the top, instead of arriving as a 403 per click. */}
             <div className={limits && limits.active === false ? 'quota warn show' : 'quota'}>
               {limits && limits.active === false ? t('ac.disabled') : ''}
-            </div>
-
-            <div className="tabs">
-              {TABS.filter(x => visible[x.name]).map(x => (
-                <div
-                  key={x.name}
-                  className={`tab${tab === x.name ? ' active' : ''}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => showTab(x.name)}
-                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showTab(x.name); } }}
-                >
-                  <span>{x.icon}</span> <span>{t(x.key)}</span>
-                </div>
-              ))}
             </div>
 
             {/* ANALYSE — the shared workbench, minus fact-check. */}
@@ -350,6 +368,6 @@ export default function AccountPage() {
           </div>
         )}
       </main>
-    </>
+    </Shell>
   );
 }

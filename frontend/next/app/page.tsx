@@ -1,7 +1,9 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import Header from '@/components/Header';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Shell from '@/components/Shell';
+import { restOf } from '@/lib/nav';
 import { apiGetOrNull, readSession } from '@/lib/session';
+import { useHashNav } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
 import styles from './home/home.module.css';
 import { AudioUploadPanel, type ClipResult } from './home/AudioUploadPanel';
@@ -37,6 +39,10 @@ import type { LimitsSnapshot } from './home/quota';
    the same two features, so removing the tabs would hide a door it already has the key to. */
 
 type TabName = 'tts' | 'stt' | 'sentiment' | 'convert';
+const TAB_NAMES: readonly TabName[] = ['tts', 'stt', 'sentiment', 'convert'];
+const isTabName = (v: string): v is TabName => (TAB_NAMES as readonly string[]).includes(v);
+/** The two tabs a session unlocks. See "WHICH TABS EXIST" above. */
+const needsSession = (name: TabName) => name === 'stt' || name === 'sentiment';
 
 export default function PublicPage() {
   const { t } = useI18n();
@@ -96,9 +102,28 @@ export default function PublicPage() {
 
   const panel = (name: TabName) => (name === tab ? 'panel active' : 'panel');
 
+  /* TWO FRAMES, ONE PAGE. A visitor sees the top bar and the strip of tabs below, as always.
+     Anyone signed in sees the sidebar (`components/Shell.tsx`), where these same tabs are rows
+     under "Public app"; the strip is then not painted (`.page-tabs`, globals.css), so there is
+     one way to switch and not two. `/#<tab>` is how the sidebar opens a tab from another page. */
+  const hidden = useMemo(() => (convertOn ? [] : ['home/convert']), [convertOn]);
+  const onNavigate = useCallback((id: string) => {
+    const name = restOf(id);
+    if (!isTabName(name)) return;
+    if (needsSession(name) && !signedIn) return;
+    if (name === 'convert' && !convertOn) return;
+    setTab(name);
+  }, [signedIn, convertOn]);
+  useHashNav(fragment => {
+    if (!isTabName(fragment)) return false;
+    // Read from the store, not from `signedIn`: on the first pass that state is not set yet.
+    const ses = readSession();
+    if (!needsSession(fragment) || ses.admin || ses.tenant || ses.user) setTab(fragment);
+    return true;
+  });
+
   return (
-    <>
-      <Header tag="Voice AI" />
+    <Shell tag="Voice AI" page="home" active={`home/${tab}`} onNavigate={onNavigate} hide={hidden}>
       <main className="narrow">
         <QuotaBanner limits={limits} signedIn={signedIn} />
 
@@ -111,7 +136,7 @@ export default function PublicPage() {
           <h1 style={{ margin: 0, fontSize: 'clamp(24px,4vw,32px)' }}>{t('hero.title')}</h1>
         </div>
 
-        <div className="tabs">
+        <div className="tabs page-tabs">
           {tabs.map(x => (
             <div
               key={x.name}
@@ -176,7 +201,7 @@ export default function PublicPage() {
           </section>
         ) : null}
       </main>
-    </>
+    </Shell>
   );
 }
 

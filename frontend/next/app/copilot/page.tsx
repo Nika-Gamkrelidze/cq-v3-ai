@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AudioPlayer, type PlayerHandle } from '@/components/AudioPlayer';
-import Header from '@/components/Header';
+import Shell from '@/components/Shell';
 import { Recorder } from '@/components/Recorder';
 import { showModal } from '@/components/ui/Modal';
 import { Select } from '@/components/ui/Select';
@@ -1094,8 +1094,7 @@ export default function CopilotPage() {
   }
 
   return (
-    <>
-      <Header tag="Copilot" />
+    <Shell tag="Copilot">
       <main className={styles.main}>
         {/* ---------------- credentials + conversation ---------------- */}
         <div className="card">
@@ -1261,6 +1260,6 @@ export default function CopilotPage() {
           </section>
         </div>
       </main>
-    </>
+    </Shell>
   );
 }

@@ -132,7 +132,6 @@ export const en: Dict = {
 
   'noc.foot': 'Statuses are computed by the server from fixed thresholds. Network probes run from the api container and their history is kept in memory, so it restarts with the api.',
 
-  'noc.mode.label': 'View',
   'noc.mode.live': 'Live',
   'noc.mode.history': 'History',
   'noc.live.live': 'Live',
@@ -271,7 +270,6 @@ export const ka: Dict = {
 
   'noc.foot': 'სტატუსებს სერვერი ითვლის ფიქსირებული ზღვრებით. ქსელის შემოწმებები api კონტეინერიდან სრულდება და მათი ისტორია მეხსიერებაშია, ამიტომ api-სთან ერთად იწყება თავიდან.',
 
-  'noc.mode.label': 'ხედი',
   'noc.mode.live': 'ცოცხალი',
   'noc.mode.history': 'ისტორია',
   'noc.live.live': 'ცოცხალი',
@@ -410,7 +408,6 @@ export const ru: Dict = {
 
   'noc.foot': 'Статусы считает сервер по фиксированным порогам. Сетевые проверки выполняются из контейнера api, а их история хранится в памяти, поэтому начинается заново вместе с api.',
 
-  'noc.mode.label': 'Вид',
   'noc.mode.live': 'Онлайн',
   'noc.mode.history': 'История',
   'noc.live.live': 'Онлайн',

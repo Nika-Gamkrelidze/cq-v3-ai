@@ -8,9 +8,15 @@
    which is what keeps a half-typed import form alive while somebody checks the documents list.
    Each one loads when it becomes the visible section (and again when the workspace changes
    under it). `import` and `retrieval` are input-only: there is nothing to fetch until the user
-   acts. */
+   acts.
 
-import { useCallback, useState } from 'react';
+   WHICH SECTION IS SHOWING is the page's state, not this component's (`sec` / `onSec`): the
+   sections are rows of the sidebar under "Knowledge Base" (`components/Shell.tsx`), where the
+   strip of nine buttons that used to sit here made a third row of navigation. `KB_SECTIONS` is
+   still the list of what exists; `lib/nav.ts` repeats it and `lib/__tests__/nav.test.mts`
+   reads this file and fails when the two disagree, so keep each entry on one line. */
+
+import { useCallback, useEffect, useState } from 'react';
 import { useWs } from './ctx';
 import { Activity } from './kb/Activity';
 import { Chunks, type ChunkRequest } from './kb/Chunks';
@@ -24,10 +30,11 @@ import { Unanswered } from './kb/Unanswered';
 import { AskAccess } from './kb/AskAccess';
 import { AskSummary } from './kb/AskSummary';
 
-type Section = 'overview' | 'documents' | 'import' | 'chunks' | 'retrieval' | 'duplicates' | 'activity'
+export type KbSection = 'overview' | 'documents' | 'import' | 'chunks' | 'retrieval' | 'duplicates' | 'activity'
   | 'ask' | 'maint';
+type Section = KbSection;
 
-const SECTIONS: { key: Section; label: string }[] = [
+export const KB_SECTIONS: { key: Section; label: string }[] = [
   { key: 'overview', label: 'kba.tab.overview' },
   { key: 'documents', label: 'kba.tab.documents' },
   { key: 'import', label: 'kba.tab.import' },
@@ -41,10 +48,13 @@ const SECTIONS: { key: Section; label: string }[] = [
   { key: 'maint', label: 'tkb.tab.maint' },
 ];
 
-export function KbTab({ on, gen }: { on: boolean; gen: number }) {
+export const isKbSection = (v: string): v is KbSection => KB_SECTIONS.some(x => x.key === v);
+
+export function KbTab({ on, gen, sec, onSec: setSec }: {
+  on: boolean; gen: number; sec: KbSection; onSec: (next: KbSection) => void;
+}) {
   const ws = useWs();
   const { t } = ws;
-  const [sec, setSec] = useState<Section>('overview');
   /** The document the Chunks section should open on when it is reached from a row or a hit. */
   const [chunkReq, setChunkReq] = useState<ChunkRequest>({ id: '', seq: 0 });
   /** Bumped by an import, so the documents list reloads without re-fetching everything else. */
@@ -54,13 +64,17 @@ export function KbTab({ on, gen }: { on: boolean; gen: number }) {
   const addToKb = useCallback((question: string) => {
     setPrefill(prev => ({ text: question, seq: prev.seq + 1 }));
     setSec('import');
-  }, []);
-  const sections = SECTIONS.filter(x => x.key !== 'ask' || ws.canConfigure);
+  }, [setSec]);
+  /* A member has no Ask the KB section (and no row for it in the sidebar). A bookmark or a
+     change of role must not leave them looking at an empty one. */
+  useEffect(() => {
+    if (sec === 'ask' && !ws.canConfigure) setSec('overview');
+  }, [sec, ws.canConfigure, setSec]);
 
   const openChunksFor = useCallback((docId: string) => {
     setChunkReq(prev => ({ id: docId, seq: prev.seq + 1 }));
     setSec('chunks');
-  }, []);
+  }, [setSec]);
 
   if (!ws.ready) return <div className="empty">{t('con.tenant.pick')}</div>;
 
@@ -68,15 +82,6 @@ export function KbTab({ on, gen }: { on: boolean; gen: number }) {
 
   return (
     <>
-      <div className="subtabs" role="tablist">
-        {sections.map(x => (
-          <button
-            key={x.key} type="button" role="tab" aria-selected={sec === x.key}
-            className={`subtab${sec === x.key ? ' active' : ''}`} onClick={() => setSec(x.key)}
-          >{t(x.label)}</button>
-        ))}
-      </div>
-
       <div className={sec === 'overview' ? undefined : 'hidden'}>
         <Overview on={shown('overview')} gen={gen} />
       </div>

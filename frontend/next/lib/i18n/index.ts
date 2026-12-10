@@ -31,6 +31,7 @@
 
      chrome.ts              nav. login. session. err. btn. th. tab. rec. drop. lang. role.
                             feat. cap. res. toast. msg. f. tip.
+     navWords.ts            navk.          (what is on each screen, for the sidebar's search)
      features/ai.ts         ai.
      features/analysis.ts   an. fc. sn. stt. hist.
      features/bot.ts        bot.
@@ -71,6 +72,7 @@
    duplicate check, and then nobody can answer "where does this string live?" without a grep. */
 
 import * as chrome from './chrome';
+import * as navWords from './navWords';
 import * as ai from './features/ai';
 import * as analysis from './features/analysis';
 import * as bot from './features/bot';
@@ -107,7 +109,7 @@ export const LANGS: Lang[] = ['en', 'ka', 'ru'];
 export type Dict = Record<string, string>;
 
 const MODULES: Record<Lang, Dict>[] = [
-  chrome,
+  chrome, navWords,
   ai, analysis, bot, bulkAnalysis, convert, crm, curation, editor, kb, reports, retrieval, scoring, sentimentTab,
   timeline,
   transcription,

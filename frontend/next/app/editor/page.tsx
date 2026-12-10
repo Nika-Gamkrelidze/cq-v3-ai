@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import Header from '@/components/Header';
+import Shell from '@/components/Shell';
 import Select from '@/components/ui/Select';
 import type { Option } from '@/components/ui/Select';
 import { createEditor, type Editor, type EditorState, type LayerView } from '@/components/audio/engine';
@@ -265,8 +265,7 @@ export default function EditorPage(): JSX.Element {
       : `quota show${quota.n <= 0 ? ' warn' : ''}`;
 
   return (
-    <>
-      <Header tag="Voice AI" />
+    <Shell tag="Voice AI" page="editor" active="editor">
       <main className={styles.wide}>
         <div className={quotaClass}>
           {quota.kind === 'off' ? (
@@ -476,7 +475,7 @@ export default function EditorPage(): JSX.Element {
           <div className={`msg${exp.kind ? ` ${exp.kind}` : ''}`}>{exp.text}</div>
         </div>
       </main>
-    </>
+    </Shell>
   );
 }
 

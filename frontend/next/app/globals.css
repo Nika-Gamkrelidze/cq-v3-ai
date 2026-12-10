@@ -119,6 +119,14 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--cora
   cursor:pointer; transition:all .2s var(--ease); }
 .icon-btn:hover { color:var(--beam); border-color:color-mix(in oklab,var(--beam) 60%,transparent); }
 
+/* ---- Which frame is painted ----
+   A signed-in person gets the sidebar (components/Shell.tsx and its module), a visitor this
+   top bar. `data-nav` is stamped on <html> before first paint (app/layout.tsx). A page's own
+   strip of tabs marked `.page-tabs` exists for the visitor's frame only: in the sidebar frame
+   the same tabs are rows of the tree, and showing both would be two answers to one question. */
+html[data-nav="side"] .app-header,
+html[data-nav="side"] .page-tabs { display:none; }
+
 /* Side gutters scale with the viewport and are allowed to get properly wide: the console
    pages run to 1500px, so a 28px gutter left the content sitting almost against the window
    edge on a laptop. The 16px floor is what keeps a 375px phone from losing readable width. */

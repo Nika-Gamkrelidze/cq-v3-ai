@@ -1,0 +1,383 @@
+/* The signed-in frame: a navigation column on the left, the page on the right.
+   =========================================================================
+   Three states, all decided by attributes on <html> so the right one is painted before React
+   has run (see `NAV_BOOTSTRAP` in app/layout.tsx):
+
+     html[data-nav="top"]                    a visitor: none of this is drawn, the top bar is
+     html[data-nav="side"]                   signed in, wide screen: the column is pinned
+     html[data-nav="side"] + narrow screen   the column is a drawer over the page
+     html[data-nav="side"][data-side="collapsed"]   the same drawer, by choice, on any width
+
+   The drawer is the BASE state and the pinned column is the override inside the media query.
+   That way a phone, which never matches the query, cannot be left with a column it has no
+   room for by a rule that failed to undo another.
+
+   Colours, radii and the easing curve all come from globals.css. Nothing here introduces a
+   token: the sidebar is the same navy surface and the same red beam as the rest of the app. */
+
+.shell { --side-w: 256px; }
+
+.side,
+.scrim,
+.crumbs { display: none; }
+
+:global(html[data-nav='side']) .side { display: flex; }
+:global(html[data-nav='side']) .crumbs { display: flex; }
+
+/* ---------------- the column ---------------- */
+
+.side {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 90;                      /* over the page and its sticky bar, under toasts (100) and dialogs (110) */
+  width: min(300px, 88vw);
+  flex-direction: column;
+  background: color-mix(in oklab, var(--ink) 62%, var(--surface));
+  border-right: 1px solid color-mix(in oklab, var(--hairline) 70%, transparent);
+  transform: translateX(-104%);
+  visibility: hidden;               /* out of the tab order while it is off screen */
+  transition: transform 0.24s var(--ease), visibility 0s linear 0.24s;
+}
+.side.open {
+  transform: none;
+  visibility: visible;
+  box-shadow: 24px 0 60px -30px rgba(0, 0, 0, 0.65);
+  transition: transform 0.24s var(--ease);
+}
+:global(html[data-nav='side']) .side.open + .scrim {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  background: rgba(2, 10, 18, 0.55);
+}
+
+.main { min-width: 0; }
+
+@media (min-width: 900px) {
+  :global(html[data-nav='side']:not([data-side='collapsed'])) .shell {
+    display: grid;
+    grid-template-columns: var(--side-w) minmax(0, 1fr);
+    align-items: start;
+  }
+  :global(html[data-nav='side']:not([data-side='collapsed'])) .side {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    width: auto;
+    height: 100vh;
+    height: 100dvh;
+    transform: none;
+    visibility: visible;
+    box-shadow: none;
+    transition: none;
+  }
+  :global(html[data-nav='side']:not([data-side='collapsed'])) .side.open + .scrim { display: none; }
+  :global(html[data-nav='side']:not([data-side='collapsed'])) .menuBtn { display: none; }
+  :global(html[data-nav='side']:not([data-side='collapsed'])) .x { display: none; }
+  :global(html[data-nav='side']:not([data-side='collapsed'])) .fold { display: inline-flex; }
+  :global(html[data-side='collapsed']) .pin { display: inline-flex; }
+}
+
+/* ---------------- head: brand and the fold / pin / close buttons ---------------- */
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 10px 10px 16px;
+}
+.head :global(.brand) { min-width: 0; margin-right: auto; }
+.head :global(.brand-logo) { height: 34px; }
+.head :global(.brand-tag) { overflow: hidden; text-overflow: ellipsis; }
+
+.btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.18s var(--ease), background 0.18s var(--ease);
+}
+.btn:hover { color: var(--paper); background: color-mix(in oklab, var(--surface-2) 60%, transparent); }
+.fold,
+.pin { display: none; }
+
+/* ---------------- search ---------------- */
+
+.search {
+  position: relative;
+  margin: 2px 12px 10px;
+}
+.search input {
+  height: 38px;
+  padding: 0 12px 0 34px;
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+.search input::-webkit-search-cancel-button { cursor: pointer; }
+.searchIco {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.kbd {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  font: 600 10.5px/1.4 var(--font-sans);
+  color: var(--muted);
+  pointer-events: none;
+}
+/* 16px is the size below which iOS zooms the whole page when a field takes focus. A touch
+   screen has no Ctrl+K either. */
+@media (hover: none), (max-width: 899px) {
+  .search input { font-size: 16px; }
+  .kbd { display: none; }
+}
+
+/* ---------------- the tree ---------------- */
+
+.tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0 10px 18px;
+}
+.tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sec + .sec { margin-top: 12px; }
+.secName {
+  padding: 8px 10px 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border-radius: 9px;
+}
+.row:hover { background: color-mix(in oklab, var(--surface-2) 55%, transparent); }
+.link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  line-height: 1.3;
+  color: var(--mist);
+}
+.link:hover,
+.row:hover .link,
+.onPath .link { color: var(--paper); }
+.ico {
+  flex: none;
+  width: 20px;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1;
+}
+.text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Where you are. The one loud thing in the column: the brand's red, as a bar on the edge of
+   the sidebar for a top-level row and as a lit segment of the rail for a nested one. */
+.here { background: color-mix(in oklab, var(--beam) 13%, transparent); }
+.here:hover { background: color-mix(in oklab, var(--beam) 17%, transparent); }
+.here .link {
+  color: var(--paper);
+  font-weight: 600;
+}
+.here::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--beam);
+}
+
+.twist {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.twist:hover { color: var(--paper); }
+.twist svg { transition: transform 0.18s var(--ease); }
+.twistOpen svg { transform: rotate(90deg); }
+
+/* A group's rows hang off a rail, so the eye can tell a tab's sections from the next tab. */
+.tree .kids {
+  margin: 2px 0 6px 19px;
+  padding-left: 9px;
+  border-left: 1px solid color-mix(in oklab, var(--hairline) 85%, transparent);
+}
+.kids .link {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.kids .here::before {
+  left: -10px;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 2px;
+}
+
+/* ---------------- search results ---------------- */
+
+.hit {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 10px;
+  border-radius: 9px;
+}
+.hitSel { background: color-mix(in oklab, var(--surface-2) 70%, transparent); }
+.hitName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--paper);
+}
+.hitTrail {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.none {
+  margin: 0;
+  padding: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* ---------------- foot: language, theme, sign out ---------------- */
+
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid color-mix(in oklab, var(--hairline) 70%, transparent);
+}
+.out {
+  margin-left: auto;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--mist);
+}
+.out:hover { color: var(--paper); background: color-mix(in oklab, var(--surface-2) 60%, transparent); }
+
+/* ---------------- the bar over the page: menu button, where you are, page context ---------------- */
+
+.crumbs {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 50px;
+  padding: 7px clamp(12px, 2.4vw, 28px);
+  background: color-mix(in oklab, var(--ink) 82%, transparent);
+  backdrop-filter: blur(16px);
+  border-bottom: 1px solid color-mix(in oklab, var(--hairline) 65%, transparent);
+}
+.menuBtn {
+  width: 36px;
+  height: 36px;
+  color: var(--mist);
+  border: 1px solid var(--hairline);
+}
+.trail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+.trail li + li::before {
+  content: '›';
+  margin: 0 8px;
+  color: color-mix(in oklab, var(--muted) 70%, transparent);
+}
+.trail li:last-child {
+  color: var(--paper);
+  font-weight: 600;
+}
+.context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+}
+.context label {
+  margin: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  /* Room for the last two steps only; the drawer shows the whole way. */
+  .trail li:nth-last-child(n + 3) { display: none; }
+  .trail li:nth-last-child(2)::before { content: none; }
+  .context { flex-basis: 100%; }
+  /* Thumb-sized rows. */
+  .link { padding-top: 10px; padding-bottom: 10px; }
+  .kids .link { padding-top: 9px; padding-bottom: 9px; }
+  .twist { width: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side,
+  .side.open,
+  .twist svg { transition: none; }
+}
+
+@media print {
+  .side,
+  .scrim,
+  .crumbs { display: none !important; }
+  .shell { display: block !important; }
+}

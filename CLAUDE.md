@@ -207,6 +207,42 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   `frontend/next/components/ui/*`, dictionaries in `lib/i18n/`). Pages: `/` (public
   TTS + analyze), `/workspace` (portal **and** operator console), `/console` (superadmin),
   `/ai-config` (AI setup), `/usage`, `/editor` (audio editor), `/account`, `/copilot`.
+- **Navigation: a left sidebar with search, for everyone signed in** (2026-12-10; `lib/nav.ts`
+  the map, `components/Shell.tsx` + `Shell.module.css` the frame, `lib/useHashNav.ts`, search
+  words in `lib/i18n/navWords.ts`). The top bar could not hold the operator's links, and the
+  workspace page stacked three rows under it (page links, 11 workspace tabs, 9 KB sections).
+  Every page now renders inside `<Shell>`. A visitor with no session keeps the top bar
+  (`Header`) and the public page's own tab strip. Any session (operator, workspace user,
+  registered account) gets the sidebar: page, tab and section as ONE tree, and a bar above the
+  page with the trail ("AI Services > Knowledge Base > Import") and, for the operator, the
+  workspace picker. The tab strips of workspace, KB, console, usage, NOC and account are gone;
+  the pages still own their state and their panels stay mounted. Pinned from 900 px wide (an
+  iPad in landscape shows it), a drawer with a menu button below that; it folds away and the
+  choice is remembered (`localStorage cq_side`). **Search** (the box at the top, Ctrl/Cmd+K,
+  arrows + Enter) finds a screen by its name or by a feature on it ("kill switch", "IP",
+  "markup", "PDF"), in all three languages whatever language is on screen. Rules that must not
+  regress:
+  - **`lib/nav.ts` is the only list of screens.** A node's id is its address
+    (`workspace/kb/import` is `/workspace#kb/import`). A new tab or section needs a node there
+    and a `navk.<id>` line of search words in en/ka/ru. `lib/__tests__/nav.test.mts` reads the
+    pages' own `TABS` / `KB_SECTIONS` lists as text and fails when one side has a screen the
+    other lacks, so keep those entries one per line in the `{ key: '...', label: '...' }` shape
+    (a `page.tsx` cannot export them: Next refuses extra exports from a page).
+  - **Who sees what is `buildNav(who)`**, from the three session keys, the way the pages decide
+    it: a workspace token wins over the admin token for the workspace section and never lists
+    *AI providers*; the platform pages need the admin token. The sidebar hides links and
+    grants nothing: every page and every route still checks for itself.
+  - **A row of the page you are on does not reload it** (`onNavigate`; a half-filled form in
+    another tab survives). A row of another page is a real link (`/console#users`). Pages read
+    the fragment with `useHashNav` and remove it; the workspace page keeps its own handling
+    (`#rubric`, `#kb/import`, `?tenant=`), and `/usage#<uuid>`, `/usage?tab=...&ip=...`,
+    `/console?tab=...` and `/ai-config#<client_id>` work as before.
+  - **No flash of the wrong frame:** an inline script in `app/layout.tsx` stamps
+    `html[data-nav]` (`side` | `top`) and `data-side` before the first paint; `<html>` carries
+    `suppressHydrationWarning` for exactly that. `globals.css` hides `.app-header` and
+    `.page-tabs` under `data-nav="side"`.
+  - **Search needs every word to match**, ranks a name above a feature word above a parent's
+    name, and a word of one or two letters must start a word ("ip" is not "transcr-ip-tion").
 - **Single sign-in** with admin routing; superadmin creds validated server-side.
 - **Auto-deploy webhook** (push to `main` → server pulls + rebuilds). See §5.
 - **Multi-provider AI** (`services/ai_registry.py`, `ai_resolve.py`, `providers/*`). A registry of
@@ -1215,6 +1251,17 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   (clips stored before it have no measured length); no limit on the LENGTH of a recording a
   visitor uploads for analysis (only its size in MB); the limits do not apply to registered
   accounts.
+- **2026-12-10 (navigation) — a left sidebar with search replaces the top navigation for
+  signed-in users.** The owner sent the operator's workspace page on an iPad: nine links in the
+  top bar, then the workspace picker, eleven tab pills and nine KB sub-tabs, and asked for a
+  left navigation that resolves the nesting, with a search of pages and features. Built as §3
+  describes. Looked at in a browser on a local instance as the operator and as a registered
+  account: 1280 / 1000 / 375 px wide, dark and light, en / ka / ru, fold and pin, search by
+  keyboard across pages, switching inside a page without a reload, sign-out back to the
+  visitor's top bar. **Not done:** not looked at in a browser as a workspace (tenant) user
+  (`buildNav` is tested); `/copilot` and the embedded report are not in the tree; the search
+  finds screens, not single settings or records; moving inside a page does not write the URL
+  (the old tabs did not either), so a reload opens the page's first screen.
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.

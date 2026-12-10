@@ -155,6 +155,17 @@ is the kind of thing a rewrite silently "improves" into a regression.
   plain HTTP, where `navigator.clipboard` does not exist, and `document.execCommand('copy')`
   only works inside the click's own gesture — so any `await` before it breaks the fallback.
 
+## After the port: the frame (2026-12-10)
+
+The legacy pages had a top bar and a strip of tabs on each page, and the port kept both.
+Signed-in pages no longer do: they render inside `components/Shell.tsx`, a left sidebar that
+lists page, tab and section as one tree, with a search (root `CLAUDE.md` §3, *Navigation*).
+This is a decision, not a break of the "faithful first" rule, so do not restore the tab
+strips. What the rule still protects: panels stay mounted when the sidebar switches a tab
+(`onNavigate` only sets the page's own state), a visitor with no session still gets the top
+bar, and every deep link the legacy pages honoured still works (`/workspace#rubric`,
+`?tenant=`, `/usage#<uuid>`, `/console?tab=`, `/ai-config#<client_id>`).
+
 ## Migration-specific hazards
 
 Every one of these was hit and handled; they are listed because each names a trap that is

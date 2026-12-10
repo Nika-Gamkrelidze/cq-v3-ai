@@ -17,13 +17,21 @@
    `adminOnlyHeaders()`, exactly `tenant.html`'s `adminOnlyH()`.
 
    Only the shell lives here: boot, the gate, the picker, the tabs and the 401 funnel. Each tab
-   is its own file. */
+   is its own file.
+
+   THE TABS ARE ROWS OF THE SIDEBAR (`components/Shell.tsx`; the tree is `lib/nav.ts`), and so
+   are the knowledge base's sections under its row. This page used to stack three rows of
+   navigation: the site's bar, eleven tab pills, nine section buttons. `TABS` below is still
+   the list of what exists and in which order; `lib/__tests__/nav.test.mts` reads it and fails
+   when the sidebar's copy disagrees, so keep each entry on one line. A screen's address is
+   `/workspace#<tab>`, or `/workspace#kb/<section>` for a section of the knowledge base. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Header from '@/components/Header';
+import Shell from '@/components/Shell';
 import { Select } from '@/components/ui/Select';
 import { toast } from '@/components/ui/Toast';
 import type { WorkbenchHandle } from '@/components/Workbench';
+import { restOf } from '@/lib/nav';
 import {
   ApiError, apiGet, apiMessage, apiSend, getActingTenant, readSession, setActingTenant,
 } from '@/lib/session';
@@ -37,7 +45,7 @@ import { Gate } from './Gate';
 import { HealthTab } from './HealthTab';
 import { BulkTab } from './BulkTab';
 import { HistoryTab } from './HistoryTab';
-import { KbTab } from './KbTab';
+import { isKbSection, KbTab, type KbSection } from './KbTab';
 import { RubricTab } from './RubricTab';
 import { SentimentTab } from './SentimentTab';
 import { TranscriptionTab } from './TranscriptionTab';
@@ -102,6 +110,16 @@ const TABS: { key: TabName; icon: string; label: string; operatorOnly?: boolean 
 ];
 const TAB_KEYS = TABS.map(x => x.key);
 
+/** A fragment (or the part of a node id after `workspace/`) as a screen of this page:
+    `rubric`, `kb`, `kb/import`. Null for anything else, so another page's fragment or a typo
+    changes nothing. */
+function parseScreen(rest: string): { tab: TabName; sec?: KbSection } | null {
+  const [head, sub = ''] = rest.split('/');
+  if (!TAB_KEYS.includes(head as TabName)) return null;
+  if (head === 'kb' && sub) return isKbSection(sub) ? { tab: 'kb', sec: sub } : null;
+  return sub ? null : { tab: head as TabName };
+}
+
 export default function WorkspacePage() {
   const { t } = useI18n();
 
@@ -115,6 +133,9 @@ export default function WorkspacePage() {
   const [tenantHint, setTenantHint] = useState('');
   const [tid, setTid] = useState('');
   const [tab, setTab] = useState<TabName>('kb');
+  /** Which section of the knowledge base is showing. Here, not in `KbTab`, because the
+      sidebar chooses it. */
+  const [kbSec, setKbSec] = useState<KbSection>('overview');
 
   /* Switching workspace starts fresh loads while the previous ones are still in flight.
      Whichever lands last wins the DOM, so without this an operator who switches quickly can end
@@ -288,7 +309,6 @@ export default function WorkspacePage() {
 
   /* ------------------------------------------------------------------ tab plumbing */
 
-  const tabs = useMemo(() => TABS.filter(x => !x.operatorOnly || operator), [operator]);
   /* A `#ai` bookmark (or a sign-out from operator mode) must not leave a workspace user on a
      tab they have no button for: back to the first one. */
   useEffect(() => {
@@ -301,15 +321,22 @@ export default function WorkspacePage() {
      and `#crm` inside components this page does not own, so the hash is the contract. Handled
      BOTH ways: the capture-phase click below keeps it a tab switch rather than a navigation,
      and `hashchange` catches a link followed from anywhere else (or a bookmark). */
+  const showScreen = useCallback((rest: string): boolean => {
+    const screen = parseScreen(rest);
+    if (!screen) return false;
+    setTab(screen.tab);
+    if (screen.sec) setKbSec(screen.sec);
+    return true;
+  }, []);
+  /** A row of this page picked in the sidebar: the node id is `workspace/<tab>[/<section>]`. */
+  const onNavigate = useCallback((id: string) => { showScreen(restOf(id)); }, [showScreen]);
+
   useEffect(() => {
-    const fromHash = () => {
-      const h = location.hash.slice(1) as TabName;
-      if (TAB_KEYS.includes(h)) setTab(h);
-    };
+    const fromHash = () => { showScreen(location.hash.slice(1)); };
     fromHash();
     window.addEventListener('hashchange', fromHash);
     return () => window.removeEventListener('hashchange', fromHash);
-  }, []);
+  }, [showScreen]);
 
   /* EVERY link to a tab of this page, not just the rubric's. `hashchange` cannot be the only
      handler for the rest of them: it fires when the fragment CHANGES, and nothing here ever
@@ -326,11 +353,10 @@ export default function WorkspacePage() {
     if (cut < 0) return;
     const path = href.slice(0, cut);
     if (path && path !== '/workspace' && path !== location.pathname) return;
-    const hash = href.slice(cut + 1) as TabName;
-    if (!TAB_KEYS.includes(hash)) return;
+    if (!parseScreen(href.slice(cut + 1))) return;
     e.preventDefault();
-    setTab(hash);
-  }, []);
+    showScreen(href.slice(cut + 1));
+  }, [showScreen]);
 
   const openRecording = useCallback((id: string) => {
     setTab('analyze');
@@ -356,64 +382,58 @@ export default function WorkspacePage() {
 
   /* ------------------------------------------------------------------ render */
 
+  /** Rows the sidebar must not offer here: Ask the KB is the owner's and the operator's. */
+  const hidden = useMemo(() => (canConfigure ? [] : ['workspace/kb/ask']), [canConfigure]);
+
   if (boot !== 'app') {
     return (
-      <>
-        <Header key="out" tag="Tenant" />
+      <Shell key="out" tag="Tenant" page="workspace">
         <main className="console">
           <Gate frozen={boot === 'checking'} notice={notice} onLogin={login} />
         </main>
-      </>
+      </Shell>
     );
   }
 
-  return (
+  /* Operator only: which workspace this page is showing. It sits in the bar over the page,
+     beside "where you are", because it is the other half of that answer. Not rendered at all
+     for a customer, who has one workspace and no business seeing a list of the others. */
+  const picker = operator ? (
     <>
-      {/* Only the TAG differs by mode; the navigation itself is the shared, role-derived list,
-          so a person sees the same options here as on every other page.
+      <label htmlFor="tenantPick">{t('con.tenant')}</label>
+      <Select
+        id="tenantPick"
+        value={tid}
+        onChange={pickWorkspace}
+        options={(tenants || []).map(x => ({ value: String(x.id), label: x.name }))}
+        ariaLabel={t('con.tenant')}
+        style={{ flex: 1, minWidth: 180, maxWidth: 340 }}
+      />
+      {tenantHint ? <span className="hint" style={{ margin: 0 }}>{tenantHint}</span> : null}
+    </>
+  ) : null;
 
-          The `key` is what replaces `CQ.refreshNav()`: signing in here does not reload the page,
-          and the header reads the session once, on mount. Changing the key remounts it so the
-          bar follows the session — without reaching into a component this page does not own. */}
-      <Header key={operator ? 'operator' : 'tenant'} tag={operator ? 'Console' : 'Tenant'} />
+  return (
+    /* The `key` is what replaces `CQ.refreshNav()`: signing in here does not reload the page,
+       and the shell reads the session once, on mount. Changing the key remounts it so the
+       navigation follows the session, without reaching into a component this page does not
+       own. Only the TAG differs by mode; the tree is derived from the session. */
+    <Shell
+      key={operator ? 'operator' : 'tenant'}
+      tag={operator ? 'Console' : 'Tenant'}
+      page="workspace"
+      active={tab === 'kb' ? `workspace/kb/${kbSec}` : `workspace/${tab}`}
+      onNavigate={onNavigate}
+      hide={hidden}
+      context={picker}
+    >
       <main className="console" onClickCapture={onAppClick}>
-        {/* Operator only: which workspace this page is showing. Hidden entirely for a customer,
-            who has one workspace and no business seeing a list of the others. */}
-        {operator && (
-          <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <label htmlFor="tenantPick" style={{ margin: 0 }}>{t('con.tenant')}</label>
-            <Select
-              id="tenantPick"
-              value={tid}
-              onChange={pickWorkspace}
-              options={(tenants || []).map(x => ({ value: String(x.id), label: x.name }))}
-              ariaLabel={t('con.tenant')}
-              style={{ flex: 1, minWidth: 220, maxWidth: 420 }}
-            />
-            {tenantHint ? <span className="hint">{tenantHint}</span> : null}
-          </div>
-        )}
-
-        <div className="tabs">
-          {tabs.map(x => (
-            <div
-              key={x.key}
-              className={`tab${tab === x.key ? ' active' : ''}`}
-              role="tab" tabIndex={0} aria-selected={tab === x.key}
-              onClick={() => setTab(x.key)}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTab(x.key); } }}
-            >
-              <span>{x.icon}</span> <span>{t(x.label)}</span>
-            </div>
-          ))}
-        </div>
-
         <WsContext.Provider value={ws}>
           {/* Every panel stays MOUNTED and is hidden with `.panel`, exactly as the legacy DOM
               did it. Each one loads when it becomes visible (and reloads when the workspace
               changes under it), so nothing fetches for a tab nobody has opened — and the
               workbench, which History opens rows into, survives a trip through other tabs. */}
-          <section className={`panel${tab === 'kb' ? ' active' : ''}`}><KbTab on={tab === 'kb'} gen={genState} /></section>
+          <section className={`panel${tab === 'kb' ? ' active' : ''}`}><KbTab on={tab === 'kb'} gen={genState} sec={kbSec} onSec={setKbSec} /></section>
           <section className={`panel${tab === 'analyze' ? ' active' : ''}`}><AnalyseTab wbRef={wbRef} /></section>
           <section className={`panel${tab === 'bulk' ? ' active' : ''}`}><BulkTab on={tab === 'bulk'} gen={genState} /></section>
           <section className={`panel${tab === 'rubric' ? ' active' : ''}`}><RubricTab on={tab === 'rubric'} gen={genState} /></section>
@@ -428,7 +448,7 @@ export default function WorkspacePage() {
           <section className={`panel${tab === 'history' ? ' active' : ''}`}><HistoryTab on={tab === 'history'} gen={genState} /></section>
         </WsContext.Provider>
       </main>
-    </>
+    </Shell>
   );
 }
 

@@ -1,8 +1,10 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
-import Header from '@/components/Header';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Shell from '@/components/Shell';
 import type { ChartSeries } from '@/components/ui/LineChart';
+import { restOf } from '@/lib/nav';
 import { readSession } from '@/lib/session';
+import { useHashNav } from '@/lib/useHashNav';
 import { usePoll } from '@/lib/usePoll';
 import { useI18n } from '@/lib/useI18n';
 import { adminGet } from '../console/api';
@@ -47,10 +49,22 @@ export default function NocPage() {
   }, []);
   const operator = role === 'superadmin';
 
-  const pick = (m: Mode) => {
+  const pick = useCallback((m: Mode) => {
     setMode(m);
     try { localStorage.setItem(MODE_KEY, m); } catch { /* blocked storage */ }
-  };
+  }, []);
+
+  /* Live and History are rows of the sidebar (`lib/nav.ts`), not a switch on this page.
+     `/noc#history` is how the sidebar opens one from another page. */
+  useHashNav(fragment => {
+    if (fragment !== 'live' && fragment !== 'history') return false;
+    pick(fragment);
+    return true;
+  });
+  const onNavigate = useCallback((id: string) => {
+    const m = restOf(id);
+    if (m === 'live' || m === 'history') pick(m);
+  }, [pick]);
 
   // One-second clock so "updated N s ago" and every relative time tick; idle while hidden.
   useEffect(() => {
@@ -87,18 +101,17 @@ export default function NocPage() {
     };
   }, [series, t]);
 
-  if (role === null) return <><Header tag="Console" /><main /></>;
+  if (role === null) return <Shell tag="Console" page="noc" active={`noc/${mode}`}><main /></Shell>;
   if (!operator) {
     return (
-      <>
-        <Header tag="Console" />
+      <Shell tag="Console" page="noc">
         <main className="narrow">
           <div className="card">
             <p className="lead">{t('noc.adminonly')}</p>
             <div className="actions"><a className="ghost" href="/tenant.html">{t('nav.signin')}</a></div>
           </div>
         </main>
-      </>
+      </Shell>
     );
   }
 
@@ -119,27 +132,11 @@ export default function NocPage() {
   );
 
   return (
-    <>
-      <Header tag="Console" />
+    <Shell tag="Console" page="noc" active={`noc/${mode}`} onNavigate={onNavigate}>
       <main className="console">
         <div style={{ marginBottom: 18 }}>
           <h1 style={{ margin: 0, fontSize: 'clamp(24px,4vw,32px)' }}>{t('noc.title')}</h1>
           <p className="lead">{t('noc.lead')}</p>
-        </div>
-
-        <div className="tabs" role="tablist" aria-label={t('noc.mode.label')}>
-          {(['live', 'history'] as const).map(m => (
-            <button
-              key={m}
-              type="button"
-              role="tab"
-              aria-selected={mode === m}
-              className={`tab${mode === m ? ' active' : ''}`}
-              onClick={() => pick(m)}
-            >
-              {t(`noc.mode.${m}`)}
-            </button>
-          ))}
         </div>
 
         {live ? (
@@ -166,6 +163,6 @@ export default function NocPage() {
           />
         ) : <History t={t} lang={lang} now={now} onLive={() => pick('live')} />}
       </main>
-    </>
+    </Shell>
   );
 }

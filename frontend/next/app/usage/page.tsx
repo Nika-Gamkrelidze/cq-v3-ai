@@ -1,7 +1,9 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import Header from '@/components/Header';
+import Shell from '@/components/Shell';
+import { restOf } from '@/lib/nav';
 import { readSession } from '@/lib/session';
+import { useHashNav } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
 import CallsTab from './CallsTab';
 import ConversationsTab from './ConversationsTab';
@@ -21,7 +23,11 @@ import { EMPTY_FILTERS, type Filters, type TabProps } from './types';
 
    Money comes from the operator's own price list and markup (the Prices tab): every call is
    costed at the price in force when it ran, so a price change never re-prices last month, and
-   a call with no price is shown as unpriced rather than free. Superadmin only, like the API. */
+   a call with no price is shown as unpriced rather than free. Superadmin only, like the API.
+
+   The views are rows of the sidebar (`components/Shell.tsx`; the tree is `lib/nav.ts`, and
+   `lib/__tests__/nav.test.mts` reads `TABS` below and fails when the two disagree, so keep
+   each entry on one line). `/usage#<view>` is how the sidebar opens one from another page. */
 
 const TABS = [
   { key: 'overview', label: 'usage.tab.overview' },
@@ -88,19 +94,31 @@ export default function UsagePage() {
     setReady(true);
   }, []);
 
-  const choose = (key: TabKey) => {
+  const choose = useCallback((key: TabKey) => {
     setTab(key);
     try { localStorage.setItem(TAB_STORE, key); } catch { /* private mode */ }
-  };
+  }, []);
+
+  // After the effect above on purpose: `#<workspace id>` is that effect's, and it has already
+  // taken it out of the address by the time this one looks.
+  useHashNav(fragment => {
+    if (!isTab(fragment)) return false;
+    choose(fragment);
+    return true;
+  });
+  /** A row of this page picked in the sidebar: the node id is `usage/<view>`. */
+  const onNavigate = useCallback((id: string) => {
+    const key = restOf(id);
+    if (isTab(key)) choose(key);
+  }, [choose]);
 
   const onFilter = useCallback((patch: Partial<Filters>) => setFilters(f => ({ ...f, ...patch })), []);
 
-  if (!ready) return <><Header tag="Console" /><main /></>;
+  if (!ready) return <Shell tag="Console" page="usage" active={`usage/${tab}`}><main /></Shell>;
 
   if (!isOperator) {
     return (
-      <>
-        <Header tag="Console" />
+      <Shell tag="Console" page="usage">
         <main className="narrow">
           <div className="card">
             <p className="lead">{t('usage.adminonly')}</p>
@@ -109,36 +127,18 @@ export default function UsagePage() {
             </div>
           </div>
         </main>
-      </>
+      </Shell>
     );
   }
 
   const props: TabProps = { filters, onFilter, onPrices: () => choose('prices'), t };
 
   return (
-    <>
-      <Header tag="Console" />
+    <Shell tag="Console" page="usage" active={`usage/${tab}`} onNavigate={onNavigate}>
       <main className="console">
         <div style={{ marginBottom: 18 }}>
           <h1 style={{ margin: 0, fontSize: 'clamp(24px,4vw,32px)' }}>{t('usage.title')}</h1>
           <p className="lead">{t('usage.lead')}</p>
-        </div>
-
-        <div className="tabs" role="tablist" aria-label={t('usage.tabs')}>
-          {TABS.map(x => (
-            <button
-              key={x.key}
-              type="button"
-              role="tab"
-              id={`usage-tab-${x.key}`}
-              aria-selected={tab === x.key}
-              aria-controls="usage-panel"
-              className={`tab${tab === x.key ? ' active' : ''}`}
-              onClick={() => choose(x.key)}
-            >
-              {t(x.label)}
-            </button>
-          ))}
         </div>
 
         {/* The price list is not filtered by period or workspace: it is the whole list. */}
@@ -147,7 +147,7 @@ export default function UsagePage() {
         {/* Only the active tab is mounted. Every tab refetches when the shared filters change,
             and a hidden one doing so would multiply the heaviest queries for a view nobody is
             reading; what must survive a tab switch — the filters — lives up here. */}
-        <section id="usage-panel" role="tabpanel" aria-labelledby={`usage-tab-${tab}`}>
+        <section id="usage-panel">
           {tab === 'overview' ? <OverviewTab {...props} /> : null}
           {tab === 'recordings' ? <RecordingsTab {...props} /> : null}
           {tab === 'bot' ? <ConversationsTab {...props} /> : null}
@@ -155,6 +155,6 @@ export default function UsagePage() {
           {tab === 'prices' ? <PricesTab t={t} /> : null}
         </section>
       </main>
-    </>
+    </Shell>
   );
 }
