@@ -4,14 +4,15 @@ import type { JSX } from 'react';
 import ConversationDetail from './ConversationDetail';
 import RecordingDetail from './RecordingDetail';
 import { CallsTable, type CallCol } from './CallsTable';
-import { ListBody, SearchBox, firstDir, revealTop, useDebounced, usePanel, useUsageGet } from './listKit';
+import { ListBody, ListToolbar, SearchBox, firstDir, revealTop, useDebounced, usePanel, useUsageGet } from './listKit';
 import { nextSort, usageQuery } from './logic';
 import { Pager } from './parts';
 import type { CallRow, Page, SortState, TabProps } from './types';
 
-/* Every AI call, one row each — the ledger the other tabs are sums of. Its Source column is
-   the way into those sums: a call made for a recording opens that recording's analysers, a
-   call made for a chat message opens the conversation at that message. */
+/* Every AI call, one row each: the call list as it is, which the other two drawings of it
+   (`LedgerTab`) add up by recording and by chat conversation. Its Source column is the way
+   into those sums: a call made for a recording opens that recording's analysers, a call made
+   for a chat message opens the conversation at that message. */
 
 const LIMIT = 50;
 const ASC_FIRST: ReadonlySet<string> = new Set(['feature', 'provider', 'model', 'tenant']);
@@ -23,7 +24,7 @@ const COLS: CallCol[] = [
 
 type Panel = { kind: 'recording' | 'conversation'; id: string };
 
-export default function CallsTab({ filters, onFilter, t }: TabProps): JSX.Element {
+export default function CallsTab({ filters, onFilter, t, lead }: TabProps): JSX.Element {
   const [qInput, setQInput] = useState('');
   const q = useDebounced(qInput.trim(), 300);
   const [sort, setSort] = useState<SortState>({ key: 'created_at', dir: 'desc' });
@@ -52,9 +53,9 @@ export default function CallsTab({ filters, onFilter, t }: TabProps): JSX.Elemen
         <ConversationDetail conversationId={panel.id} t={t} onBack={back} backLabel={t('ul.back.calls')} />
       ) : (
         <div className="card">
-          <div style={{ marginBottom: 12 }}>
+          <ListToolbar lead={lead}>
             <SearchBox value={qInput} onChange={setQInput} label={t('ul.search.calls')} />
-          </div>
+          </ListToolbar>
           <ListBody
             t={t}
             error={list.error}

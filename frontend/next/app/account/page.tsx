@@ -23,17 +23,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import Shell from '@/components/Shell';
 import { Workbench, type Feature, type WorkbenchHandle } from '@/components/Workbench';
+import { ConvertPanel } from '@/components/convert/ConvertPanel';
+import { TtsPanel } from '@/components/tts/TtsPanel';
 import { toast } from '@/components/ui/Toast';
 import { restOf } from '@/lib/nav';
 import { ApiError, apiGet } from '@/lib/session';
 import { useHashNav, userMove } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
-import { ConvertPanel } from './ConvertPanel';
 import { Gate, type Me } from './Gate';
 import { HistoryPanel } from './HistoryPanel';
 import { ProfilePanel } from './ProfilePanel';
 import { RubricPanel } from './RubricPanel';
-import { TtsPanel } from './TtsPanel';
 import { dropUserToken, readUserToken } from './token';
 import type { GateMessage, Limits } from './types';
 
@@ -321,17 +321,18 @@ export default function AccountPage() {
               </div>
             </section>
 
-            {/* TEXT TO SPEECH — the public page's form, signed in: the clip is stored against
-                the account so it comes back in History. */}
+            {/* TEXT TO SPEECH — the same form the public page mounts, as the account: the clip
+                is stored against the account so it comes back in History. */}
             <section className={panel('tts')}>
-              <TtsPanel onUnauthorized={onUnauthorized} onSpend={loadLimits} />
+              <TtsPanel variant="account" onUnauthorized={onUnauthorized} onSpent={loadLimits} />
             </section>
 
-            {/* CONVERT — the public converter, signed in. */}
+            {/* CONVERT — the same converter the public page mounts, as the account. */}
             <section className={panel('convert')}>
               <ConvertPanel
+                variant="account"
                 onUnauthorized={onUnauthorized}
-                onSpend={loadLimits}
+                onSpent={loadLimits}
                 onConverted={() => setConversionEpoch(n => n + 1)}
               />
             </section>

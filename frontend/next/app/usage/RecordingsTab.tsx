@@ -4,16 +4,17 @@ import type { JSX } from 'react';
 import RecordingDetail from './RecordingDetail';
 import { modelLabel } from './CallsTable';
 import {
-  CLIP, HeadTh, ListBody, NUM, SearchBox, TenantCell, firstDir, revealTop, rowOpen, useDebounced, usePanel, useUsageGet,
+  CLIP, HeadTh, ListBody, ListToolbar, NUM, SearchBox, TenantCell, firstDir, revealTop, rowOpen, useDebounced, usePanel, useUsageGet,
 } from './listKit';
 import { duration, fmt, nextSort, usageQuery, usd, when } from './logic';
 import { Consumed, MoneySum, Pager, SortTh, groupLabel } from './parts';
 import { RECORDING_GROUPS } from './types';
 import type { GroupCell, Page, RecordingRow, SortState, T, TabProps } from './types';
 
-/* Recordings, one row per analysed call, with a column per analyser — so "which recordings
-   are expensive, and which step made them so" is one sorted column away. The server sorts and
-   pages; a row opens that recording's calls in place of the list. */
+/* The call list added up by recording (`LedgerTab`): one row per analysed call recording,
+   with a column per analyser, so "which recordings are expensive, and which step made them
+   so" is one sorted column away. The server sorts and pages; a row opens that recording's
+   calls in place of the list. */
 
 const LIMIT = 50;
 const ASC_FIRST: ReadonlySet<string> = new Set(['filename', 'tenant']);
@@ -47,7 +48,7 @@ function GroupTd({ group, cell, t }: { group: string; cell: GroupCell | undefine
   );
 }
 
-export default function RecordingsTab({ filters, onFilter, t }: TabProps): JSX.Element {
+export default function RecordingsTab({ filters, onFilter, t, lead }: TabProps): JSX.Element {
   const [qInput, setQInput] = useState('');
   const q = useDebounced(qInput.trim(), 300);
   const [sort, setSort] = useState<SortState>({ key: 'last_used', dir: 'desc' });
@@ -75,9 +76,9 @@ export default function RecordingsTab({ filters, onFilter, t }: TabProps): JSX.E
         <RecordingDetail jobId={panel} t={t} onBack={back} />
       ) : (
         <div className="card">
-          <div style={{ marginBottom: 12 }}>
+          <ListToolbar lead={lead}>
             <SearchBox value={qInput} onChange={setQInput} label={t('ul.search.recordings')} />
-          </div>
+          </ListToolbar>
           <ListBody
             t={t}
             error={list.error}

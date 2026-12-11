@@ -1,16 +1,16 @@
 'use client';
-import { useI18n } from '@/lib/useI18n';
 import { Select } from '@/components/ui/Select';
-import styles from './home.module.css';
-import { advFmt, advReset, type AdvState, type ModelCaps, type TtsModel } from './ttsAdvanced';
+import { useI18n } from '@/lib/useI18n';
+import styles from './AdvancedVoice.module.css';
+import { advFmt, advReset, type AdvState, type ModelCaps, type TtsModel } from './advanced';
 
-/* Advanced voice settings — the controls.
-   ======================================
-   A <details> so the form's resting shape is one extra line and the primary button stays where
-   the visitor's eye already went. WHICH controls exist depends on the model in play, which is
-   why the legacy version rebuilt this markup by hand on every change:
+/* Advanced voice settings: the controls.
+   =====================================
+   One component for the public form and the account's. A <details> so the form's resting
+   shape is one extra line and the primary button stays where the visitor's eye already went.
+   WHICH controls exist depends on the model in play:
 
-     * Eleven v3 has a three-way stability PRESET (Creative / Natural / Robust — the API rejects
+     * Eleven v3 has a three-way stability PRESET (Creative / Natural / Robust; the API rejects
        any other value) and no style or speed control at all: it takes emotion from the bracket
        tags in the text and paces itself.
      * Only the Flash and Turbo families enforce `language_code`, so only they get the
@@ -22,7 +22,10 @@ import { advFmt, advReset, type AdvState, type ModelCaps, type TtsModel } from '
 
    The bracket-tag tip belongs to the MODEL rather than to the Customise switch and therefore
    lives one level up, next to the textarea it is about: v3 reads `[whispers]` out of the text
-   whether or not the sliders are in play. */
+   whether or not the sliders are in play.
+
+   The summary's text (`tts.adv`) is what the sidebar search looks for when somebody picks
+   "Advanced voice settings" (`lib/navFeatures.ts`), on both pages. Keep it the visible text. */
 
 interface Props {
   adv: AdvState;
@@ -34,7 +37,7 @@ interface Props {
   caps: ModelCaps;
 }
 
-/* Every numeric control writes the same shape, and so does every checkbox — but a computed key
+/* Every numeric control writes the same shape, and so does every checkbox, but a computed key
    over a union of field names needs the write to be typed, or `{ ...adv, [key]: v }` widens to
    an index signature and stops being an `AdvState`. */
 type NumKey = 'stability' | 'similarity' | 'style' | 'speed';
@@ -158,6 +161,8 @@ export function AdvancedVoice({ adv, onChange, models, modelsFailed, caps }: Pro
             {caps.language_code === 'enforced' ? check('forcelang', 'tts.forcelang', 'tts.forcelang.hint') : null}
 
             <div className={`${styles.row} ${styles.rowReset}`}>
+              {/* Only the voice values: the model pick and the Customise switch are choices,
+                  not settings (`advReset`). */}
               <button type="button" className={styles.link} onClick={() => onChange(advReset(adv))}>
                 {t('tts.reset')}
               </button>

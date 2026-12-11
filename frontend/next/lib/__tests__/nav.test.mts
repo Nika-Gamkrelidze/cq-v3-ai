@@ -136,6 +136,20 @@ test('buildNav: a registered account has its own section', () => {
   assert.ok(ids(nav).includes('account/profile'));
 });
 
+test('buildNav: an account has one Text to Speech and one Audio Converter, its own', () => {
+  // The public page's panels are screens of My account for this person: it is not listed twice.
+  const nav = buildNav(USER);
+  assert.ok(!ids(nav).some(id => isUnder(id, 'home')));
+  assert.deepEqual(rowsOf(groupOf(nav, 'tools')).map(n => n.id), ['editor']);
+  assert.deepEqual(search(USER, 'text to speech'), ['account/tts']);
+  assert.deepEqual(search(USER, 'audio converter'), ['account/convert']);
+  // Everybody else has no other: the public page stays their row.
+  for (const who of [OPERATOR, TENANT]) {
+    assert.ok(ids(buildNav(who)).includes('home/tts'));
+    assert.ok(search(who, 'text to speech').includes('home/tts'));
+  }
+});
+
 test('withoutNodes: a hidden node goes with everything under it; an emptied group and section go too', () => {
   const nav = withoutNodes(buildNav(OPERATOR), ['workspace/kb/ask', 'noc']);
   assert.ok(!ids(nav).includes('workspace/kb/ask'));
@@ -262,6 +276,19 @@ test('MOVED: every old address leads to a screen that exists, and is no longer o
   }
   assert.equal(movedTo('console/users'), 'console/users');
   assert.equal(hrefOf(movedTo('console/health')), '/noc#trends');
+});
+
+test('usage: Recordings and Chat bot are the call list, and are found by their old names', () => {
+  assert.equal(hrefOf(movedTo('usage/recordings')), '/usage#calls');
+  assert.equal(hrefOf(movedTo('usage/bot')), '/usage#calls');
+  assert.deepEqual(screensOf('usage/').map(x => x.key), ['overview', 'calls', 'prices']);
+  assert.ok(search(OPERATOR, 'recordings').includes('usage/calls'));
+  assert.ok(search(OPERATOR, 'chat bot cost').includes('usage/calls'));
+  assert.ok(search(OPERATOR, 'ჩატბოტის ხარჯი', 'ka').includes('usage/calls'));
+  assert.ok(search(OPERATOR, 'стоимость записи', 'ru').includes('usage/calls'));
+  // An old fragment is corrected to the screen it opens, not left naming a view that is gone.
+  assert.deepEqual(settleSteps(at('/usage#recordings'), 'usage/calls', true),
+    [{ how: 'replace', url: '/usage#calls' }]);
 });
 
 test('knownAddress: a screen, the start of one, or one that moved', () => {
@@ -758,7 +785,7 @@ test('the console page and the sidebar list the same screens', () => {
 
 test('the usage page and the sidebar list the same views, in the same order', () => {
   const page = entries('usage/page.tsx');
-  assert.ok(page.length >= 4, 'could not read the usage page\'s TABS');
+  assert.ok(page.length >= 3, 'could not read the usage page\'s TABS');
   assert.deepEqual(plain(page), screensOf('usage/'));
 });
 

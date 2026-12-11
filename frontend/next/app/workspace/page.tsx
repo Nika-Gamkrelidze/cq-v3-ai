@@ -110,6 +110,8 @@ const TABS: { key: TabName; icon: string; label: string; operatorOnly?: boolean 
   { key: 'history', icon: '🗂', label: 'tab.history' },
 ];
 const TAB_KEYS = TABS.map(x => x.key);
+/** Where the page starts, and where it falls back to. */
+const HOME_TAB: TabName = 'analyze';
 
 /** A fragment (or the part of a node id after `workspace/`) as a screen of this page:
     `rubric`, `kb`, `kb/import`. Null for anything else, so another page's fragment or a typo
@@ -134,7 +136,10 @@ export default function WorkspacePage() {
   const [tenants, setTenants] = useState<TenantRow[] | null>(null);
   const [tenantHint, setTenantHint] = useState('');
   const [tid, setTid] = useState('');
-  const [tab, setTab] = useState<TabName>('kb');
+  /* Starts on Analyse a call: the first row of the workspace's sidebar (Calls), and what a
+     workspace is opened for day to day. It started on the knowledge base until 2026-12-11,
+     from when the KB was the first tab of the old tab strip. */
+  const [tab, setTab] = useState<TabName>(HOME_TAB);
   /** Which section of the knowledge base is showing. Here, not in `KbTab`, because the
       sidebar chooses it. */
   const [kbSec, setKbSec] = useState<KbSection>('documents');
@@ -322,7 +327,7 @@ export default function WorkspacePage() {
   /* A `#ai` bookmark (or a sign-out from operator mode) must not leave a workspace user on a
      tab they have no button for: back to the first one. */
   useEffect(() => {
-    if (!operator && TABS.some(x => x.key === tab && x.operatorOnly)) setTab('kb');
+    if (!operator && TABS.some(x => x.key === tab && x.operatorOnly)) setTab(HOME_TAB);
   }, [operator, tab]);
 
   /** For the buttons inside the panels ("open the knowledge base"). A person's move: the frame

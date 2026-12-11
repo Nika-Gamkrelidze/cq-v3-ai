@@ -1,16 +1,16 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Shell from '@/components/Shell';
+import { ConvertPanel } from '@/components/convert/ConvertPanel';
+import { TtsPanel } from '@/components/tts/TtsPanel';
 import { restOf } from '@/lib/nav';
 import { apiGetOrNull, readSession } from '@/lib/session';
 import { useHashNav, userMove } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
 import styles from './home/home.module.css';
 import { AudioUploadPanel, type ClipResult } from './home/AudioUploadPanel';
-import { ConvertPanel } from './home/ConvertPanel';
 import { QuotaBanner } from './home/QuotaBanner';
 import { SentimentCard } from './home/SentimentCard';
-import { TtsPanel } from './home/TtsPanel';
 import type { LimitsSnapshot } from './home/quota';
 
 /* The public app — `index.html` → `/`.
@@ -166,7 +166,13 @@ export default function PublicPage() {
             and it is why the two signed-in panels are excluded from the tree entirely rather
             than merely left inactive. */}
         <section className={panel('tts')}>
-          <TtsPanel ready={ready} signedIn={signedIn} limits={limits} onSpent={() => void loadLimits()} />
+          <TtsPanel
+            variant="public"
+            ready={ready}
+            signedIn={signedIn}
+            limits={limits}
+            onSpent={() => void loadLimits()}
+          />
         </section>
 
         {signedIn ? (
@@ -208,7 +214,12 @@ export default function PublicPage() {
 
         {convertOn ? (
           <section className={panel('convert')}>
-            <ConvertPanel limits={limits} onSpent={() => void loadLimits()} onUnavailable={dropConvert} />
+            <ConvertPanel
+              variant="public"
+              limits={limits}
+              onSpent={() => void loadLimits()}
+              onUnavailable={dropConvert}
+            />
           </section>
         ) : null}
       </main>

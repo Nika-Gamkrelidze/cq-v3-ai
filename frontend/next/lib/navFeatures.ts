@@ -147,6 +147,7 @@ export const NAV_FEATURES: NavFeature[] = [
 
   // Rubric
   { node: 'account/rubric', label: 'sc.normalize' },
+  { node: 'account/rubric', label: 'tn.sc.reset' },
 
   // Profile
   { node: 'account/profile', label: 'ac.pf.pw' },
@@ -254,6 +255,10 @@ export const NAV_FEATURES: NavFeature[] = [
   { node: 'usage/overview', label: 'usage.byfeature' },
   { node: 'usage/overview', label: 'usage.byuser' },
   { node: 'usage/overview', label: 'usage.byip' },
+
+  // All calls: one list, added up two more ways
+  { node: 'usage/calls', label: 'ul.view.recording' },
+  { node: 'usage/calls', label: 'ul.view.conversation' },
 
   // Prices & markup
   { node: 'usage/prices', label: 'um.official.open' },

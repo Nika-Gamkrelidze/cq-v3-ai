@@ -27,6 +27,8 @@
    is exactly the flag the backend added so this state is distinguishable from one unauthenticated
    GET, and it is additive: an older server that does not send it lands on `disabled`, as before. */
 
+import type { SpeechLimits } from '../../components/tts/limits';
+
 export interface LimitsSnapshot {
   anonymous?: boolean;
   enabled?: boolean;
@@ -38,16 +40,9 @@ export interface LimitsSnapshot {
       0 or absent = no limit. Only the anonymous snapshot carries it. */
   max_audio_minutes?: number;
   /** Present only when the operator set a speech limit for anonymous visitors
-      (`services/speech_limits.py::snapshot`). A null inside it means "no limit of that kind". */
-  speech?: {
-    /** The most characters ONE clip may have: the tighter of the character limit and the
-        clip-length limit turned into characters. */
-    clip_chars?: number | null;
-    clip_seconds?: number | null;
-    /** What today still allows, in characters: the tighter of the daily character limit and
-        the daily minutes turned into characters. */
-    day_chars_left?: number | null;
-  };
+      (`services/speech_limits.py::snapshot`). Read by the speech form, where its shape and
+      its rules live (`components/tts/limits.ts`). */
+  speech?: SpeechLimits;
   remaining?: {
     analyses?: number | null;
     tts?: number | null;
@@ -91,55 +86,10 @@ export function quotaView(d: LimitsSnapshot | null, signedIn: boolean): QuotaVie
   return { kind: 'counts', parts, warn: parts.some(p => p.left != null && p.left <= 0) };
 }
 
-/** The converter's own line, which counts FILES per day rather than batches — otherwise a
-    visitor learns that detail from a refusal halfway through thirty files.
-    `null` when the server names no cap: an absent number is neither zero nor infinity. */
-export function conversionAllowance(d: LimitsSnapshot | null): { max: number; left: number } | null {
-  const max = d && d.anonymous ? Number(d.max_conversions_per_day) : 0;
-  if (!max || max <= 0) return null;
-  const left = d?.remaining?.conversions ?? max;
-  return { max, left };
-}
-
-/* ---------------- what an anonymous visitor may turn into speech ---------------- */
-
-/** The numbers the text box counts against, or null when the server names none (a signed-in
-    caller, an older server, or an operator who set no speech limit): then nothing is shown and
-    nothing is checked here. `clip` and `dayLeft` are each null when that one is not limited. */
-export function speechAllowance(d: LimitsSnapshot | null): { clip: number | null; dayLeft: number | null } | null {
-  const s = d && d.anonymous ? d.speech : null;
-  if (!s) return null;
-  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
-  const clip = num(s.clip_chars);
-  const dayLeft = num(s.day_chars_left);
-  if (clip === null && dayLeft === null) return null;
-  return { clip: clip === 0 ? null : clip, dayLeft };
-}
-
-/** Characters as the server counts them (Python `len`: code points, so an emoji is one and
-    not the two UTF-16 units of `.length`). */
-export const charCount = (text: string): number => Array.from(text).length;
-
-/** Is this text over what the snapshot allows? The key of the sentence to show, or null.
-    Only a first line of defence so a visitor is told while typing: the server decides, and its
-    refusal carries the same codes. */
-export function speechOver(
-  a: { clip: number | null; dayLeft: number | null } | null, chars: number,
-): 'clip' | 'day' | null {
-  if (!a) return null;
-  if (a.clip !== null && chars > a.clip) return 'clip';
-  if (a.dayLeft !== null && chars > a.dayLeft) return 'day';
-  return null;
-}
-
-/** The server's refusal codes for a speech limit (`speech_limits.decide`). A refusal with one
-    of these is shown in the visitor's language with the numbers it carries; anything else
-    keeps the server's own sentence. */
-export const SPEECH_CODES = ['tts_text_too_long', 'tts_clip_too_long', 'tts_daily_chars', 'tts_daily_audio'] as const;
-
-export function speechRefusalKey(code: unknown): string | null {
-  return (SPEECH_CODES as readonly unknown[]).includes(code) ? `tts.err.${code as string}` : null;
-}
+/* The converter's allowance line (`conversionAllowance`) and the speech form's character
+   limits (`speechAllowance`, `speechOver`, `speechRefusalKey`) read this same snapshot. They
+   moved out with the two panels that use them, which the account page mounts as well:
+   `components/convert/queue.ts` and `components/tts/limits.ts`. */
 
 /* ---------------- how long a recording a visitor may upload ---------------- */
 

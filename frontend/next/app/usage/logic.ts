@@ -126,3 +126,28 @@ export function whoLabel(t: T, actor: string | null | undefined): string {
   if (label === kind) return actor;
   return rest ? `${label} · ${rest.length > 13 ? `${rest.slice(0, 8)}…` : rest}` : label;
 }
+
+/* ---- one list of calls, three ways to draw it ------------------------------------------------
+   Recordings, Chat bot and All calls were three screens over the same rows (2026-12-11): every
+   call, the calls of one recording added up, the calls of one chat conversation added up. They
+   are one screen now, "All calls", with a switch for what a row is. */
+export type LedgerView = 'call' | 'recording' | 'conversation';
+export const LEDGER_VIEWS: readonly LedgerView[] = ['call', 'recording', 'conversation'];
+export const isLedgerView = (v: unknown): v is LedgerView => LEDGER_VIEWS.includes(v as LedgerView);
+
+export type UsageTab = 'overview' | 'calls' | 'prices';
+
+/** A view's name, from the address, a `?tab=` link or the tab remembered from last time, as
+    the screen it is today. The two old names open the call list drawn their way, so a bookmark
+    of `/usage#recordings` still shows recordings. Null for anything that is not a view (a
+    workspace id, a typo). */
+export function usagePlace(name: string | null | undefined): { tab: UsageTab; view?: LedgerView } | null {
+  switch (name) {
+    case 'overview': return { tab: 'overview' };
+    case 'prices': return { tab: 'prices' };
+    case 'calls': return { tab: 'calls' };
+    case 'recordings': return { tab: 'calls', view: 'recording' };
+    case 'bot': return { tab: 'calls', view: 'conversation' };
+    default: return null;
+  }
+}

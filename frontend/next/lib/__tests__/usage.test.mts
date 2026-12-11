@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  duration, kindLabel, markupOf, nextSort, pageRange, sortRows, usageQuery, usd, whoLabel,
+  LEDGER_VIEWS, duration, isLedgerView, kindLabel, markupOf, nextSort, pageRange, sortRows, usagePlace, usageQuery, usd,
+  whoLabel,
 } from '../../app/usage/logic.ts';
 import { EMPTY_FILTERS, type Filters } from '../../app/usage/types.ts';
 
@@ -219,4 +220,35 @@ test('whoLabel: the kind in words, a long id shortened, a short one kept', () =>
   assert.equal(whoLabel(tr, null), 'Unattributed');
   // An actor of a kind this page has no word for is not dressed up.
   assert.equal(whoLabel(tr, 'robot:7'), 'robot:7');
+});
+
+/* ------------------------------------------------------------------ usagePlace */
+
+test('usagePlace: the three views by name', () => {
+  assert.deepEqual(usagePlace('overview'), { tab: 'overview' });
+  assert.deepEqual(usagePlace('calls'), { tab: 'calls' });
+  assert.deepEqual(usagePlace('prices'), { tab: 'prices' });
+});
+
+test('usagePlace: an old view opens the call list drawn its way', () => {
+  // A bookmark of /usage#recordings has to show recordings, not every call.
+  assert.deepEqual(usagePlace('recordings'), { tab: 'calls', view: 'recording' });
+  assert.deepEqual(usagePlace('bot'), { tab: 'calls', view: 'conversation' });
+});
+
+test('usagePlace: anything else is not a view', () => {
+  // The usage page is also opened as /usage#<workspace id>; that is a filter, not a screen.
+  assert.equal(usagePlace('3f2b8c1e-0000-4000-8000-000000000000'), null);
+  assert.equal(usagePlace('Calls'), null);
+  assert.equal(usagePlace(''), null);
+  assert.equal(usagePlace(null), null);
+  assert.equal(usagePlace(undefined), null);
+});
+
+test('the call list is drawn three ways, and plain calls come first', () => {
+  assert.deepEqual([...LEDGER_VIEWS], ['call', 'recording', 'conversation']);
+  assert.ok(isLedgerView('recording'));
+  // The stored choice comes from localStorage: a value from an older build must not be trusted.
+  assert.ok(!isLedgerView('recordings'));
+  assert.ok(!isLedgerView(null));
 });

@@ -4,17 +4,17 @@ import type { JSX } from 'react';
 import ConversationDetail from './ConversationDetail';
 import { featureLabel } from './CallsTable';
 import {
-  CLIP, HeadTh, ListBody, NUM, SearchBox, TenantCell, firstDir, revealTop, rowOpen, useDebounced, usePanel, useUsageGet,
+  CLIP, HeadTh, ListBody, ListToolbar, NUM, SearchBox, TenantCell, firstDir, revealTop, rowOpen, useDebounced, usePanel, useUsageGet,
 } from './listKit';
 import { fmt, nextSort, usageQuery, usd, when } from './logic';
 import { MoneySum, Pager, SortTh } from './parts';
 import { CHAT_FEATURES } from './types';
 import type { ConversationRow, FeatureCell, Page, SortState, T, TabProps } from './types';
 
-/* Chat conversations, one row per conversation the bot or the copilot spent tokens on, with a
-   column per chat feature — triage, the answer, the handoff summary, the copilot — so a
-   conversation that cost a lot says which of the four did it. A row opens the conversation
-   turn by turn. */
+/* The call list added up by chat conversation (`LedgerTab`): one row per conversation the
+   bot or the copilot spent tokens on, with a column per chat feature (triage, the answer, the
+   handoff summary, the copilot), so a conversation that cost a lot says which of the four did
+   it. A row opens the conversation turn by turn. */
 
 const LIMIT = 50;
 const ASC_FIRST: ReadonlySet<string> = new Set(['tenant', 'channel']);
@@ -42,7 +42,7 @@ function FeatureTd({ feature, cell, t }: { feature: string; cell: FeatureCell | 
   );
 }
 
-export default function ConversationsTab({ filters, onFilter, t }: TabProps): JSX.Element {
+export default function ConversationsTab({ filters, onFilter, t, lead }: TabProps): JSX.Element {
   const [qInput, setQInput] = useState('');
   const q = useDebounced(qInput.trim(), 300);
   const [sort, setSort] = useState<SortState>({ key: 'last_used', dir: 'desc' });
@@ -69,9 +69,9 @@ export default function ConversationsTab({ filters, onFilter, t }: TabProps): JS
         <ConversationDetail conversationId={panel} t={t} onBack={back} />
       ) : (
         <div className="card">
-          <div style={{ marginBottom: 12 }}>
+          <ListToolbar lead={lead}>
             <SearchBox value={qInput} onChange={setQInput} label={t('ul.search.conversations')} />
-          </div>
+          </ListToolbar>
           <ListBody
             t={t}
             error={list.error}

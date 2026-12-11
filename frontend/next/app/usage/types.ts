@@ -1,6 +1,9 @@
-/* The shapes `/admin/usage/*` returns — one file, because four tabs and two drill-downs read
-   the same rows and a second copy of `CallRow` is how a column silently goes missing on one
-   of them. The backend contract is `backend/app/services/usage.py`. */
+import type { ReactNode } from 'react';
+
+/* The shapes `/admin/usage/*` returns — one file, because the overview, the three drawings
+   of the call list and two drill-downs read the same rows and a second copy of `CallRow` is
+   how a column silently goes missing on one of them. The backend contract is
+   `backend/app/services/usage.py`. */
 
 /** Analyser groups, in the order every table lists them. The server maps each call's
     `feature` to one of these (`usage.GROUPS`); `other` catches a label added later. */
@@ -239,6 +242,10 @@ export interface TabProps {
   onFilter: (patch: Partial<Filters>) => void;
   /** Open the Prices tab (the overview's "set the missing prices" link). */
   onPrices?: () => void;
+  /** Drawn in a list's toolbar, before its search box: the call list's "what is a row" switch
+      (`LedgerTab`). A list shows it only while the list itself is on screen, not over a
+      drill-down. */
+  lead?: ReactNode;
   t: T;
 }
 

@@ -7,12 +7,13 @@ import { Tip } from '@/components/ui/Tip';
    analyser's politeness for the agent. An editor owns their WEIGHT and nothing else — the name
    and the meaning are the product's, because knowing where the number came from is its value.
 
-   WHY THIS IS ITS OWN FILE. The rubric editor exists three times — the workspace Rubric tab,
-   the console's default rubric, and the account's personal rubric — and the rule was first
+   WHY THIS IS ITS OWN FILE. The rubric editor used to exist three times (the workspace Rubric
+   tab, the console's default rubric, the account's personal rubric) and the rule was first
    applied to only one of them. A superadmin editing the default saw both rows as ordinary:
    delete one and it silently came back at weight 0 (the store re-adds it), rename one and the
-   name silently reverted (the store restores it). One definition, used by all three, is what
-   stops the next copy drifting the same way.
+   name silently reverted (the store restores it). This file was the first shared piece; since
+   2026-12-11 the whole form is one (`./RubricEditor.tsx`), which is the only thing that
+   mounts these.
 
    `isMeasured` accepts only the known sources, matching `scoring.normalize_dimensions` on the
    server, which drops any other marker — so a row the server treats as ordinary is never

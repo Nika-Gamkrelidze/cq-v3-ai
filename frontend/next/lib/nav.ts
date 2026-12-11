@@ -165,7 +165,7 @@ export function urlSteps(at: Place, from: string, to: string, move: boolean): Ur
    address (`console/anon` is `/console#anon`), but its group is chosen by what a person is
    doing, not by which page file renders it. That is why the review queue (`workspace/health`,
    a tab of the workspace page) is listed with the knowledge base it edits, and why the three
-   monitoring screens of `/noc` and the five of `/usage` are groups of their own beside the
+   monitoring screens of `/noc` and the three of `/usage` are groups of their own beside the
    console's tabs. The first version of this file mirrored the page files (page, tab, section),
    which made 45 rows for an operator, a third level, and "Health" twice. */
 
@@ -229,8 +229,6 @@ const PLATFORM_GROUPS: NavNode[] = [
   ]),
   g('usage', 'nav.usage', 'chart', [
     n('usage/overview', 'usage.tab.overview'),
-    n('usage/recordings', 'usage.tab.recordings'),
-    n('usage/bot', 'usage.tab.bot'),
     n('usage/calls', 'usage.tab.calls'),
     n('usage/prices', 'um.tab.prices'),
   ]),
@@ -268,6 +266,16 @@ const TOOL_GROUPS: NavNode[] = [
   ]),
 ];
 
+/** The tools of a registered account: the editor only. The public page is not listed for an
+    account, because every panel of it is a screen of My account there (Text to Speech and
+    Audio Converter by name; transcription and tone inside Analyse a call), and two rows that
+    open the same form were one too many (2026-12-11). The page keeps its address, and
+    everybody else still has its row: an operator and a workspace user have no other Text to
+    Speech. */
+const ACCOUNT_TOOLS: NavNode[] = [
+  g('tools', 'nav.sec.tools', 'tool', [n('editor', 'nav.editor')]),
+];
+
 /** The contexts a session can stand in. With both, the sidebar shows one at a time. */
 export const CONTEXTS = ['platform', 'workspace'] as const;
 
@@ -282,7 +290,7 @@ export function buildNav(who: Who): NavSection[] {
   if (who.tenant) out.push({ id: 'workspace', label: 'nav.workspace', nodes: workspaceGroups(false) });
   else if (who.admin) out.push({ id: 'workspace', label: 'nav.ctx.workspace', nodes: workspaceGroups(true) });
   if (who.user) out.push({ id: 'account', label: 'nav.account', nodes: ACCOUNT_GROUPS });
-  out.push({ id: 'tools', label: 'nav.sec.tools', nodes: TOOL_GROUPS });
+  out.push({ id: 'tools', label: 'nav.sec.tools', nodes: who.user ? ACCOUNT_TOOLS : TOOL_GROUPS });
   return out;
 }
 
@@ -300,7 +308,9 @@ export const FULL_NAV: NavSection[] = [
     neighbours (2026-12-10): the console's Health is the monitoring page's "Server load",
     Voices and Embeddings are cards of AI providers, Storage and Integrations are one screen,
     and the knowledge base's Overview, Duplicates and Activity sit on Documents and
-    Maintenance. A bookmark, a link in a message and `?tab=` still open the right place. */
+    Maintenance. Since 2026-12-11 usage's Recordings and Chat bot are the call list itself,
+    added up by recording or by chat conversation (the page opens it drawn that way).
+    A bookmark, a link in a message and `?tab=` still open the right place. */
 export const MOVED: Readonly<Record<string, string>> = {
   'console/health': 'noc/trends',
   'console/voices': 'console/ai',
@@ -310,6 +320,8 @@ export const MOVED: Readonly<Record<string, string>> = {
   'workspace/kb/overview': 'workspace/kb/documents',
   'workspace/kb/duplicates': 'workspace/kb/maint',
   'workspace/kb/activity': 'workspace/kb/maint',
+  'usage/recordings': 'usage/calls',
+  'usage/bot': 'usage/calls',
 };
 
 /** Where a screen is now: itself, unless it moved. */

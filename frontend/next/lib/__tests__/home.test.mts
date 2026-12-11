@@ -1,76 +1,81 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ADV_DEFAULTS, advBody, advCaps, advEffectiveModel, advLoad, advReset,
+  ADV_DEFAULTS, advBody, advCaps, advEffectiveModel, advLoadFrom, advReset,
   type AdvState, type ModelCaps,
-} from '../../app/home/ttsAdvanced.ts';
+} from '../../components/tts/advanced.ts';
+import { charCount, speechAllowance, speechOver, speechRefusalKey } from '../../components/tts/limits.ts';
+import { conversionAllowance } from '../../components/convert/queue.ts';
 import {
-  charCount, clockLength, conversionAllowance, quotaView, speechAllowance, speechOver,
-  speechRefusalKey, uploadClearlyOver, uploadMinutes, uploadRefusalKey, uploadRefusalVars,
+  clockLength, quotaView, uploadClearlyOver, uploadMinutes, uploadRefusalKey, uploadRefusalVars,
+  type LimitsSnapshot,
 } from '../../app/home/quota.ts';
 
-/* The public page's two pieces of pure logic.
-   ==========================================
-   Both are things a browser cannot show you going wrong.
+/* The public page's pieces of pure logic.
+   ======================================
+   All of them are things a browser cannot show you going wrong. The speech form and the
+   converter are one panel each for this page and the account page now, so their rules are
+   imported from `components/tts` and `components/convert`; the allowance banner is still
+   this page's own (`app/home/quota.ts`).
 
-   `ttsAdvanced` decides what ends up in a `POST /tts` body. A value that is out of range, or
-   that belongs to a different model, produces a 422 whose cause is a number in localStorage —
-   invisible from the page, and unreachable without clearing site data.
+   `components/tts/advanced` decides what ends up in a `POST /tts` body. A value that is out
+   of range, or that belongs to a different model, produces a 422 whose cause is a number in
+   localStorage — invisible from the page, and unreachable without clearing site data.
 
    `quota` decides which of four sentences the allowance banner shows, and one of them is new:
    `GET /limits` now answers `enabled:false, visitor_identified:false` when the deployment
    cannot tell one anonymous visitor from another, with every `remaining` count zeroed. Reading
    those zeroes as usage is the specific lie this port exists to stop telling. */
 
-/* --------------------------------------------------------- advLoad: sanitising the blob */
+/* ----------------------------------------------------- advLoadFrom: sanitising the blob */
 
-test('advLoad: nothing stored is the defaults', () => {
-  assert.deepEqual(advLoad(null), ADV_DEFAULTS);
-  assert.deepEqual(advLoad(''), ADV_DEFAULTS);
+test('advLoadFrom: nothing stored is the defaults', () => {
+  assert.deepEqual(advLoadFrom(null), ADV_DEFAULTS);
+  assert.deepEqual(advLoadFrom(''), ADV_DEFAULTS);
 });
 
-test('advLoad: a blob that is not an object is the defaults', () => {
-  assert.deepEqual(advLoad('not json at all'), ADV_DEFAULTS);
-  assert.deepEqual(advLoad('42'), ADV_DEFAULTS);
-  assert.deepEqual(advLoad('"a string"'), ADV_DEFAULTS);
+test('advLoadFrom: a blob that is not an object is the defaults', () => {
+  assert.deepEqual(advLoadFrom('not json at all'), ADV_DEFAULTS);
+  assert.deepEqual(advLoadFrom('42'), ADV_DEFAULTS);
+  assert.deepEqual(advLoadFrom('"a string"'), ADV_DEFAULTS);
 });
 
-test('advLoad: out-of-range numbers fall back per field, they do not clamp', () => {
+test('advLoadFrom: out-of-range numbers fall back per field, they do not clamp', () => {
   // Clamping would silently honour a value nobody chose; the default is the honest answer.
-  const s = advLoad(JSON.stringify({ stability: 900, similarity: -3, style: 1e9, speed: 4 }));
+  const s = advLoadFrom(JSON.stringify({ stability: 900, similarity: -3, style: 1e9, speed: 4 }));
   assert.equal(s.stability, 50);
   assert.equal(s.similarity, 75);
   assert.equal(s.style, 0);
   assert.equal(s.speed, 1);
 });
 
-test('advLoad: in-range numbers survive, including the edges', () => {
-  const s = advLoad(JSON.stringify({ stability: 0, similarity: 100, style: 37, speed: 0.7 }));
+test('advLoadFrom: in-range numbers survive, including the edges', () => {
+  const s = advLoadFrom(JSON.stringify({ stability: 0, similarity: 100, style: 37, speed: 0.7 }));
   assert.equal(s.stability, 0);
   assert.equal(s.similarity, 100);
   assert.equal(s.style, 37);
   assert.equal(s.speed, 0.7);
 });
 
-test('advLoad: the v3 preset is SNAPPED to 0 / 0.5 / 1', () => {
+test('advLoadFrom: the v3 preset is SNAPPED to 0 / 0.5 / 1', () => {
   // ElevenLabs rejects any other value for v3, so a slider position left over from another
   // model has to land on one of the three rather than be sent as-is.
-  assert.equal(advLoad(JSON.stringify({ preset: 0.1 })).preset, 0);
-  assert.equal(advLoad(JSON.stringify({ preset: 0.4 })).preset, 0.5);
-  assert.equal(advLoad(JSON.stringify({ preset: 0.9 })).preset, 1);
-  assert.equal(advLoad(JSON.stringify({ preset: 'x' })).preset, 0.5);
+  assert.equal(advLoadFrom(JSON.stringify({ preset: 0.1 })).preset, 0);
+  assert.equal(advLoadFrom(JSON.stringify({ preset: 0.4 })).preset, 0.5);
+  assert.equal(advLoadFrom(JSON.stringify({ preset: 0.9 })).preset, 1);
+  assert.equal(advLoadFrom(JSON.stringify({ preset: 'x' })).preset, 0.5);
 });
 
-test('advLoad: the two checkboxes default ON and only an explicit false turns them off', () => {
-  assert.equal(advLoad(JSON.stringify({})).boost, true);
-  assert.equal(advLoad(JSON.stringify({ boost: false })).boost, false);
-  assert.equal(advLoad(JSON.stringify({ boost: 'nonsense' })).boost, true);
-  assert.equal(advLoad(JSON.stringify({ forcelang: false })).forcelang, false);
+test('advLoadFrom: the two checkboxes default ON and only an explicit false turns them off', () => {
+  assert.equal(advLoadFrom(JSON.stringify({})).boost, true);
+  assert.equal(advLoadFrom(JSON.stringify({ boost: false })).boost, false);
+  assert.equal(advLoadFrom(JSON.stringify({ boost: 'nonsense' })).boost, true);
+  assert.equal(advLoadFrom(JSON.stringify({ forcelang: false })).forcelang, false);
 });
 
-test('advLoad: a non-string model is dropped', () => {
-  assert.equal(advLoad(JSON.stringify({ model: 17 })).model, '');
-  assert.equal(advLoad(JSON.stringify({ model: 'eleven_v3' })).model, 'eleven_v3');
+test('advLoadFrom: a non-string model is dropped', () => {
+  assert.equal(advLoadFrom(JSON.stringify({ model: 17 })).model, '');
+  assert.equal(advLoadFrom(JSON.stringify({ model: 'eleven_v3' })).model, 'eleven_v3');
 });
 
 /* ------------------------------------------------------ advEffectiveModel: what Auto means */
@@ -234,19 +239,24 @@ test('quotaView: an exhausted count turns the banner amber, an uncapped one does
 
 /* ------------------------------------------------- conversionAllowance: the converter's line */
 
+/** The public page hands the converter and the speech form its whole `GET /limits` snapshot,
+    which carries more than either of them reads (`enabled`, the other counters). A snapshot
+    written through this is that type, so the tests below feed the helpers what the page does. */
+const snap = (d: LimitsSnapshot): LimitsSnapshot => d;
+
 test('conversionAllowance: no cap named means claim nothing', () => {
-  assert.equal(conversionAllowance({ anonymous: true, enabled: true }), null);
-  assert.equal(conversionAllowance({ anonymous: true, enabled: true, max_conversions_per_day: 0 }), null);
+  assert.equal(conversionAllowance(snap({ anonymous: true, enabled: true })), null);
+  assert.equal(conversionAllowance(snap({ anonymous: true, enabled: true, max_conversions_per_day: 0 })), null);
   assert.equal(conversionAllowance({ anonymous: false, max_conversions_per_day: 60 }), null);
 });
 
 test('conversionAllowance: an unreported remainder falls back to the whole cap', () => {
   assert.deepEqual(
-    conversionAllowance({ anonymous: true, enabled: true, max_conversions_per_day: 60, remaining: {} }),
+    conversionAllowance(snap({ anonymous: true, enabled: true, max_conversions_per_day: 60, remaining: {} })),
     { max: 60, left: 60 },
   );
   assert.deepEqual(
-    conversionAllowance({ anonymous: true, enabled: true, max_conversions_per_day: 60, remaining: { conversions: 7 } }),
+    conversionAllowance(snap({ anonymous: true, enabled: true, max_conversions_per_day: 60, remaining: { conversions: 7 } })),
     { max: 60, left: 7 },
   );
 });
@@ -255,7 +265,7 @@ test('conversionAllowance: an unreported remainder falls back to the whole cap',
 
 test('speechAllowance: nothing is claimed unless the server names a speech limit', () => {
   assert.equal(speechAllowance(null), null);
-  assert.equal(speechAllowance({ anonymous: true, enabled: true }), null);
+  assert.equal(speechAllowance(snap({ anonymous: true, enabled: true })), null);
   assert.equal(speechAllowance({ anonymous: true, speech: {} }), null);
   assert.equal(speechAllowance({ anonymous: true, speech: { clip_chars: null, day_chars_left: null } }), null);
   // A signed-in caller has no speech limits, whatever the snapshot carries.

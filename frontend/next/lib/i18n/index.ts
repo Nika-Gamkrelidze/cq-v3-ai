@@ -59,7 +59,11 @@
      pages/usage.ts         usage.         (new page      -> /usage)
      pages/usageLists.ts    ul.            (the /usage lists and drill-downs)
      pages/usageMoney.ts    um.            (the /usage cost columns and Prices tab)
-     pages/workspace.ts     tn. con.       (tenant.html   -> /workspace)
+     pages/workspace.ts     tn. con.       (tenant.html   -> /workspace; since 2026-12-11 the
+                                            account page reads some `tn.` keys too, through
+                                            the rubric editor and history lists it shares
+                                            with the workspace: `components/rubric`,
+                                            `components/history`)
 
    features/ vs pages/ is not a filing preference: a prefix is a FEATURE when more than one
    surface renders it, and a PAGE's when exactly one does. That is why the workbench, the

@@ -4,7 +4,7 @@ import { duration, fmt, pageRange, usd } from './logic';
 import type { Money, SortState, T } from './types';
 
 /* The pieces every usage table is built from, so a sortable header or a pager looks and
-   behaves the same on all four tabs. */
+   behaves the same on every view. */
 
 /** A sortable column header. `aria-sort` on the <th>, the arrow in the label, and a real
     <button> inside so the header is reachable and operable from the keyboard. */

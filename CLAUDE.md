@@ -207,6 +207,33 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   `frontend/next/components/ui/*`, dictionaries in `lib/i18n/`). Pages: `/` (public
   TTS + analyze), `/workspace` (portal **and** operator console), `/console` (superadmin),
   `/ai-config` (AI setup), `/usage`, `/editor` (audio editor), `/account`, `/copilot`.
+- **One component for a form that two pages show** (2026-12-11; `components/tts`,
+  `components/convert`, `components/rubric`, `components/history`). The speech form, the
+  converter, the rubric editor and the history lists were each written two or three times
+  (public page, account, workspace, console) and a rule applied to one copy did not reach the
+  others. Each is now one component, and a page's file is a thin mount that supplies only what
+  really differs.
+  - `components/tts/TtsPanel.tsx` and `components/convert/ConvertPanel.tsx` take
+    `variant: 'public' | 'account'` (mounted by `app/page.tsx` and `app/account/page.tsx`).
+    Kept different on purpose: the public variant sends NO credential on a voice preview or a
+    converter batch even when somebody is signed in, and its ZIP is a plain link; the account
+    variant sends the Bearer, downloads with it and sends an expired session to sign-in; the
+    live character count and the speech limits are the public variant's.
+  - `components/rubric/RubricEditor.tsx`: `useRubric(t, { load, save, reset?, savedText? })`
+    holds the state, `<RubricEditor>` draws it. Mounted by `app/workspace/RubricTab.tsx`,
+    `app/account/RubricPanel.tsx` and `app/console/DefaultRubricTab.tsx`. The editor sends no
+    request and knows no path or credential: the three functions are the mount's. It fails
+    CLOSED (a failed load empties the form and takes Add, Normalise, Save and Reset away), and
+    a mount that hands over no `reset` (an operator acting on a workspace, the console's
+    default) has no button and no way to send that request. WHEN to read stays the mount's
+    choice, and a language switch never reads again (it would throw away unsaved rows).
+  - `components/history/Lists.tsx`: `RecordingsList`, `SummariesList` and `ListBody`, mounted
+    by `app/workspace/HistoryTab.tsx` and `app/account/HistoryPanel.tsx` (whose speech-clip
+    and conversion lists stay its own and use `ListBody`). A list is `undefined` (not read
+    yet), `null` (the read failed, shown as "could not load", never as an empty history) or
+    rows. A row opens in the page's Analyse screen.
+  The account page therefore reads some `tn.` keys (the comment in `lib/i18n/index.ts` says
+  so). A new page that needs one of these forms mounts the component; it does not copy it.
 - **Navigation: a left sidebar with search, grouped by what a screen is FOR** (2026-12-10,
   rebuilt the same day; `lib/nav.ts` the map, `components/Shell.tsx` + `Shell.module.css` the
   frame, `lib/useHashNav.ts`, search words in `lib/i18n/navWords.ts`, named features in
@@ -224,8 +251,9 @@ One principal resolver produces `superadmin | tenant | anonymous`:
     account have one side and no switch.
   - **Groups are headings, by purpose** (`g(...)`, id `g:<name>`, one line icon each, no icon
     and no emoji on a row): Platform = *Customers* (Tenants, Users, Visitors & limits),
-    *AI usage* (the five `/usage` views), *Monitoring* (Live status, Server load, Status
-    history), *AI* (AI providers, AI per workspace), *Chat bot* (Default bot, Bot control),
+    *AI usage* (Overview, All calls, Prices & markup), *Monitoring* (Live status, Server
+    load, Status history), *AI* (AI providers, AI per workspace), *Chat bot* (Default bot,
+    Bot control),
     *Defaults* (Default rubric, Default CRM form, Analysis & storage). Workspace = *Calls*
     (Analyse a call, Bulk analysis, History), *Knowledge base* (Documents, Import, Test
     search, Review queue, Ask the KB, Maintenance), *Settings* (Rubric, CRM forms, Sentiment,
@@ -234,6 +262,9 @@ One principal resolver produces `superadmin | tenant | anonymous`:
     set up once, and the whole list then fits a laptop screen. A group a person opened or
     closed stays that way (`localStorage cq_nav_shut`), and the one the screen on show is in
     opens on arrival.
+  - **A page opens on the first row of its side.** `/workspace` with no fragment opens on
+    *Analyse a call* (`HOME_TAB` in `app/workspace/page.tsx`; until 2026-12-11 it opened on
+    the knowledge base although *Calls* is listed first).
   - **A screen's group is not its page.** The review queue is a tab of `/workspace` and a row
     of *Knowledge base*; *AI providers* (`/console#ai`) sits beside *AI per workspace*
     (`/ai-config`). Which file draws a screen is the address's business only.
@@ -243,7 +274,10 @@ One principal resolver produces `superadmin | tenant | anonymous`:
     and *Embeddings* are cards of *AI providers*; *Integrations* (transcription defaults,
     analysis instructions) and *Storage* are *Analysis & storage* (`/console#analysis`); the
     KB's *Overview* is the cards above *Documents*; *Duplicates* and *Activity* are cards of
-    *Maintenance*. The console went from 13 screens to 9 and the KB from 9 to 6. Names on
+    *Maintenance*. The console went from 13 screens to 9 and the KB from 9 to 6. Since
+    2026-12-11 usage's *Recordings* and *Chat bot* are the *All calls* screen with its rows
+    added up another way (`/usage#recordings` and `/usage#bot` open it on that view), and
+    usage went from five screens to three. Names on
     screen that changed: *Anonymous limits* is *Visitors & limits*, *AI setup* is *AI per
     workspace*, NOC's *Live* / *History* are *Live status* / *Status history*. Older notes in
     this file use the old names.
@@ -251,7 +285,9 @@ One principal resolver produces `superadmin | tenant | anonymous`:
     search, and lights the row it sits under. KB *Chunks* (opened from a document) under
     *Documents*; the public page's four tabs under *Public app*, which is ONE row because a
     signed-in person goes there to see what visitors see. The public page therefore keeps its
-    own tab strip in both frames.
+    own tab strip in both frames. A registered account is not shown the *Public app* row
+    (`ACCOUNT_TOOLS` in `buildNav`): its own *Text to Speech* and *Audio Converter* are the
+    same two panels, and one person gets one of each.
   Pinned from 900 px wide (an iPad in landscape shows it), a drawer with a menu button below
   that; it folds away and the choice is remembered (`localStorage cq_side`). **Search** (the
   box at the top, Ctrl/Cmd+K, arrows + Enter) finds screens and named features inside them
@@ -589,8 +625,13 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   FOR: `job_id` (the recording), `summary_id`, and for the chat bot `conversation_id` +
   `turn_id` (the customer message that caused it) + `suggest_ref` (tells a regeneration from
   the original). Tabs: Overview (breakdowns by workspace / analyser / provider / model / feature
-  / user + a time series), Recordings (tokens per analyser per recording → each call), Chat bot
-  (per conversation → per question), All calls, **Prices & markup**. One filter bar (period or
+  / user + a time series), **All calls** and **Prices & markup**. *All calls* is ONE list with
+  a three-way switch for what a row is (`app/usage/LedgerTab.tsx`; `usagePlace` in
+  `app/usage/logic.ts` maps every old tab name): every call, by recording (tokens per analyser
+  per recording → each call) or by chat conversation (per conversation → per question). Until
+  2026-12-11 these were three tabs. The choice is remembered (`localStorage cq_usage_rows`);
+  `?tab=calls` always opens the per-call rows, which is what the address links from the
+  Visitors and Users lists need. One filter bar (period or
   custom dates, workspace, analyser, provider, model, kind, status); the lists sort and page
   server-side. **Superadmin only at every layer** — `require_admin` on the router (pinned by
   `tests/test_usage_superadmin_only.py`), the nav link, and the page itself sends a signed-in
@@ -1410,6 +1451,28 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   calls* could be one ledger, and the public page treats a signed-in operator as an anonymous
   visitor on its Transcribe and Sentiment tabs; `/workspace` still opens on the knowledge
   base although *Calls* is listed first; the guides' screenshots show the old navigation.
+- **2026-12-11 — four doubles removed.** The owner picked four items from the previous
+  entry's list: the account's *Text to Speech* and *Audio Converter* repeated the public
+  page's panels, there were three rubric editors and two Histories, usage's *Recordings* /
+  *Chat bot* / *All calls* could be one list, and `/workspace` opened on the knowledge base
+  although *Calls* is listed first. Built as §3 describes: one component each for the speech
+  form, the converter, the rubric editor and the history lists; usage's three lists are one
+  screen with a switch; `/workspace` opens on *Analyse a call*; a registered account's
+  sidebar has no *Public app* row. No backend file changed. Looked at in a browser on a local
+  instance as the operator, a workspace owner, a workspace member, a registered account and a
+  visitor: usage's switch, its old addresses and `?tab=calls&ip=`; the rubric in all three
+  places (member read-only, owner save and reset with a wrong and then the right password,
+  operator with no Reset, the console default, the account's first save); both Histories
+  with a row opened in Analyse; a real conversion on the public page and in the account
+  (plain ZIP link and 2 hours against a signed download and 6 days). **Not done:** no speech
+  clip was generated (the local instance has no provider key; the request reached the
+  provider step and its refusal was shown); the console's default rubric needs a page reload
+  after a failed read; the account's history lists changed to the workspace's columns
+  (status, source, a chip per analyser), and the status is the server's own word, not
+  translated; the doubles the owner did not pick remain (sentiment guidance in *Analyse a
+  call* and in *Sentiment*, a workspace's text key in two places, the public page treating a
+  signed-in operator as a visitor on Transcribe and Sentiment); the guides' screenshots show
+  the old navigation.
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.

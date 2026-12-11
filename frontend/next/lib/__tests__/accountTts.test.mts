@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ADV_DEFAULTS, advBody, advCaps, advFmt, advLoadFrom, effectiveModel, isV3,
-} from '../../app/account/advanced.ts';
-import { expiryLabel } from '../../app/account/expiry.ts';
+  ADV_DEFAULTS, advBody, advCaps, advEffectiveModel, advFmt, advLoadFrom, isV3,
+} from '../../components/tts/advanced.ts';
+import { expiryLabel } from '../expiry.ts';
 
 /* The advanced voice panel is remembered in localStorage, which means the values that reach
    `POST /tts` can come from a blob written by an older build — or edited by hand. Every one of
@@ -59,13 +59,13 @@ test('speed is bounded by what the API accepts', () => {
 });
 
 test('Auto resolves to the model the API named, and Georgian never falls back to v2', () => {
-  assert.equal(effectiveModel('eleven_flash_v2_5', 'ka', { ka: 'eleven_v3' }), 'eleven_flash_v2_5');
-  assert.equal(effectiveModel('', 'ka', { ka: 'eleven_v3' }), 'eleven_v3');
-  assert.equal(effectiveModel('', 'en', { en: 'eleven_multilingual_v2' }), 'eleven_multilingual_v2');
+  assert.equal(advEffectiveModel('eleven_flash_v2_5', 'ka', { ka: 'eleven_v3' }), 'eleven_flash_v2_5');
+  assert.equal(advEffectiveModel('', 'ka', { ka: 'eleven_v3' }), 'eleven_v3');
+  assert.equal(advEffectiveModel('', 'en', { en: 'eleven_multilingual_v2' }), 'eleven_multilingual_v2');
   // No `model` field on /languages: the hardcoded pair mirrors what the server does for Auto,
   // and Georgian on eleven_multilingual_v2 is the English-accented-fake-Georgian bug.
-  assert.equal(effectiveModel('', 'ka', {}), 'eleven_v3');
-  assert.equal(effectiveModel('', 'ru', {}), 'eleven_multilingual_v2');
+  assert.equal(advEffectiveModel('', 'ka', {}), 'eleven_v3');
+  assert.equal(advEffectiveModel('', 'ru', {}), 'eleven_multilingual_v2');
 });
 
 test('isV3 matches the family, not one id', () => {
@@ -77,19 +77,19 @@ test('isV3 matches the family, not one id', () => {
 
 test('capabilities come from the list when it has them', () => {
   const models = [{ model_id: 'x', supports: { presets: false, style: true, speaker_boost: false, speed: true, language_code: 'enforced' } }];
-  assert.deepEqual(advCaps(models, 'x'),
+  assert.deepEqual(advCaps('x', models),
     { presets: false, style: true, speaker_boost: false, speed: true, language_code: 'enforced' });
 });
 
 test('an unknown id assumes the documented shape of its family', () => {
-  assert.deepEqual(advCaps([], 'eleven_v3'),
+  assert.deepEqual(advCaps('eleven_v3', []),
     { presets: true, style: false, speaker_boost: true, speed: false, language_code: 'rejected' });
-  assert.deepEqual(advCaps([], 'eleven_multilingual_v2'),
+  assert.deepEqual(advCaps('eleven_multilingual_v2', []),
     { presets: false, style: true, speaker_boost: true, speed: true, language_code: 'ignored' });
 });
 
 test('until Customise is ticked the request carries no voice settings at all', () => {
-  const caps = advCaps([], 'eleven_multilingual_v2');
+  const caps = advCaps('eleven_multilingual_v2', []);
   assert.deepEqual(advBody({ ...ADV_DEFAULTS, custom: false }, caps), {});
   assert.deepEqual(advBody({ ...ADV_DEFAULTS, custom: false, model: 'eleven_v3' }, caps),
     { model_id: 'eleven_v3' });
@@ -99,14 +99,14 @@ test('a value remembered for another model is never sent to one that rejects it'
   // v3 has no style and no speed, and rejects language_code. The panel still REMEMBERS a
   // style and a speed from the last time a v2 voice was in play; neither may go out.
   const adv = { ...ADV_DEFAULTS, custom: true, style: 40, speed: 1.15, similarity: 60, preset: 1 };
-  const body = advBody(adv, advCaps([], 'eleven_v3'));
+  const body = advBody(adv, advCaps('eleven_v3', []));
   assert.deepEqual(body.voice_settings, { stability: 1, similarity_boost: 0.6, use_speaker_boost: true });
   assert.equal('enforce_language' in body, false);
 });
 
 test('a slider model sends percentages as 0..1, and the preset is not one of them', () => {
   const adv = { ...ADV_DEFAULTS, custom: true, stability: 30, similarity: 80, style: 25, speed: 1.05, preset: 0 };
-  const body = advBody(adv, advCaps([], 'eleven_multilingual_v2'));
+  const body = advBody(adv, advCaps('eleven_multilingual_v2', []));
   assert.deepEqual(body.voice_settings,
     { stability: 0.3, similarity_boost: 0.8, style: 0.25, use_speaker_boost: true, speed: 1.05 });
 });

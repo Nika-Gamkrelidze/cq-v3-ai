@@ -1,0 +1,12 @@
+/* The history lists (components/history/Lists.tsx), on the workspace page and the account. */
+
+/* A history row is a link to something: say so with the cursor, and make the whole row the
+   target rather than a tiny "open" affordance in the last column. */
+tr.open { cursor: pointer; }
+tr.open:hover td { background: color-mix(in oklab, var(--beam) 7%, transparent); }
+/* The row is reachable by keyboard (tabIndex + Enter or Space), and a focus ring is the only
+   thing that says which row the key would open. */
+tr.open:focus-visible { outline: 2px solid var(--beam); outline-offset: -2px; }
+
+/* A cell whose content must not wrap: a count, a language, a name. */
+.tight { white-space: nowrap; }

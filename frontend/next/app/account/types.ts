@@ -15,25 +15,8 @@ export interface Limits {
   used?: { analyses?: number; tts?: number; conversions?: number };
 }
 
-/** `GET /recordings` */
-export interface RecordingRow {
-  id: string;
-  filename: string | null;
-  source: string | null;
-  language: string | null;
-  duration_s: number | null;
-  created_at: string;
-  ran?: { factcheck?: boolean; score?: boolean; semantic?: boolean };
-}
-
-/** `GET /summaries` */
-export interface SummaryRow {
-  id: string;
-  short_summary?: string | null;
-  call_count?: number;
-  language?: string | null;
-  created_at: string;
-}
+/* `GET /recordings` and `GET /summaries` rows are described once, beside the lists that draw
+   them for this page and for the workspace (`components/history/logic.ts`). */
 
 /** `GET /tts/history` */
 export interface TtsRow {

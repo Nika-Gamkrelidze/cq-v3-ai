@@ -142,8 +142,19 @@ export function SearchBox({ value, onChange, label }: {
       onChange={e => onChange(e.target.value)}
       placeholder={label}
       aria-label={label}
-      style={{ maxWidth: 380 }}
+      style={{ maxWidth: 380, flex: '1 1 240px' }}
     />
+  );
+}
+
+/** The row above a list: what the screen puts first (the call list's switch), then the list's
+    own search box. They wrap under each other on a narrow screen. */
+export function ListToolbar({ lead, children }: { lead?: ReactNode; children: ReactNode }): JSX.Element {
+  return (
+    <div className="inline wrap" style={{ gap: 10, marginBottom: 12, justifyContent: 'space-between' }}>
+      {lead}
+      {children}
+    </div>
   );
 }
 
