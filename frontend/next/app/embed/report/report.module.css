@@ -87,4 +87,12 @@
 .log li { padding: 6px 0; border-bottom: 1px solid var(--hairline); }
 .errList { list-style: none; padding: 0; margin: 6px 0 0; font-size: 12.5px; }
 .errList li { padding: 3px 0; }
+.errRow { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.errRow > span { min-width: 0; overflow-wrap: anywhere; }
+.errRow > button { flex: none; }
+.reasons { list-style: none; padding: 0; margin: 6px 0 12px; font-size: 12.5px; }
+.reasons li { padding: 3px 0; overflow-wrap: anywhere; }
+.reasons b { display: inline-block; min-width: 2.2em; }
+.problems { padding: 4px 0 8px; }
+.problems .msg { margin-top: 10px; }
 @media (max-width: 560px) { .dimRow { grid-template-columns: minmax(0, 1fr) 80px; } }

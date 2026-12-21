@@ -160,11 +160,22 @@ export interface Rubric {
 }
 
 export interface RunError { external_ref: string | null; operator: string | null; error: string | null; checks: Record<string, string | null> }
+/** Why calls failed: `check` null = the call itself (the transcription), else the check that failed. */
+export interface RunReason { check: string | null; error: string; calls: number }
 export interface RunDay {
   day: string; calls: number; picked: number; received: number; over_limit: number;
   analysed: number; failed: number; in_progress: number; check_errors: number; missing: number;
   declared: { calls: number; picked: number; received_at: string } | null;
-  errors: RunError[];
+  errors: RunError[]; error_calls: number; reasons: RunReason[];
+}
+/** What running a day's failed calls again would do (GET /reports/retry), before anyone confirms. */
+export interface RetryPlan {
+  calls: number; retryable: number; transcribe: number; units: number; cap: number;
+  runs: Record<string, number>; cannot: Record<string, number>; reasons: RunReason[];
+}
+export interface RetryResult {
+  calls: number; units: number; retryable: number; remaining: number; skipped: number;
+  cannot: Record<string, number>; stopped: string | null;
 }
 export interface Runs { days: RunDay[]; since: string }
 

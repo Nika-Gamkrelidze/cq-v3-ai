@@ -12,8 +12,8 @@ The superadmin:
 The report page, with `X-Report-Token` (that workspace only):
   POST /reports/session[/refresh]  the link's ticket → a session; renew it.
   GET  /reports/options|summary|groups|calls|calls/{id}|runs
-  GET  /reports/settings|rubric|rescore      and, when the link allows editing:
-  PUT  /reports/settings|rubric, POST /reports/rescore
+  GET  /reports/settings|rubric|rescore|retry      and, when the link allows editing:
+  PUT  /reports/settings|rubric, POST /reports/rescore, POST /reports/retry (failed calls again)
   GET  /reports/calls/{id}/audio?t=…  the player (an <audio> element cannot send a header).
 
 The report routes accept ONLY a report session (services/report_auth.py), and a report session is
@@ -321,6 +321,31 @@ async def put_report_rubric(body: RubricIn, s: dict = Depends(_editor)):
         return _intake_err(exc)
     out["can_edit"] = True
     return out
+
+
+@router.get("/reports/retry")
+async def report_retry_plan(days: str = Query(..., max_length=1000), s: dict = Depends(_session)):
+    """What retrying the failed calls of these days (YYYY-MM-DD, comma separated) would do."""
+    try:
+        return await intake.retry_plan(s["cid"], days=[d for d in days.split(",") if d.strip()])
+    except intake.IntakeError as exc:
+        return _intake_err(exc)
+
+
+class RetryIn(BaseModel):
+    days: list[str] | None = Field(default=None, max_length=intake.MAX_RETRY_DAYS)
+    refs: list[str] | None = Field(default=None, max_length=intake.MAX_RETRY_REFS)
+
+
+@router.post("/reports/retry")
+async def post_retry(body: RetryIn, s: dict = Depends(_editor)):
+    """Run the failed calls of the chosen days, or the chosen calls, again from CQ's side."""
+    try:
+        out = await intake.retry_calls(s["cid"], days=body.days, refs=body.refs,
+                                       actor=report_auth.actor(s["opt"]))
+    except intake.IntakeError as exc:
+        return _intake_err(exc)
+    return JSONResponse(status_code=201 if out["calls"] else 200, content=out)
 
 
 @router.get("/reports/rescore")

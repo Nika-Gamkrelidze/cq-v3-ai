@@ -573,3 +573,216 @@ def test_a_later_success_clears_a_failed_check_from_the_call_page():
     bad, ok = {"status": "error", "error": "x"}, {"status": "done"}
     assert reports._failed_checks([{"checks": {"crm": bad, "score": bad}},
                                    {"checks": json.dumps({"crm": ok})}]) == [{"check": "score", "error": "x"}]
+
+
+# ---- failed calls, run again from CQ's side (2026-12-21) ---------------------------------------------------
+def _failure_fixture(api, a, day, refs):
+    """Calls that arrived and were then marked the way a dead AI account leaves them. -> the job
+    ids and the small helpers that change them."""
+    cid = uuid.UUID(a["client_id"])
+    _meta(api, a["key"], day, refs)
+    jobs = {}
+    for ref in refs:
+        r = _audio(api, a["key"], ref)
+        assert r.status_code == 201, r.text
+        jobs[ref] = uuid.UUID(r.json()["job_id"])
+
+    def item(ref, status, checks="{}", error=None):
+        _set("UPDATE bulk_items SET status = $3, checks = $4::jsonb, error = $5, "
+             "created_at = now() - interval '1 day' WHERE client_id = $1 AND external_ref = $2",
+             cid, ref, status, checks, error)
+
+    def job(ref, status="ready", transcript="Agent: hello.", semantic=None, scoring=None, error=None):
+        _set("UPDATE audio_jobs SET status = $2, transcript = $3, semantic = $4::jsonb, "
+             "scoring = $5::jsonb, error = $6 WHERE id = $1",
+             jobs[ref], status, transcript, semantic, scoring, error)
+    return cid, jobs, item, job
+
+
+def _units(cid):
+    return sql(lambda c: c.fetchval(
+        "SELECT COALESCE(sum(n), 0) FROM usage_counters WHERE scope_key = $1", f"tenant:{cid}"))
+
+
+def test_failed_calls_are_listed_with_the_reason_and_run_again_from_cq(api, ws, media_tmp):
+    """GPI, 10 to 14 December: the nightly sender delivered, the AI account was empty, and nothing
+    in CQ said so except a count. The Runs tab names the reason, and an editor runs the calls
+    again without the tenant sending a thing."""
+    a = ws["a"]
+    day = (datetime.now(TBILISI).date() - timedelta(days=5)).isoformat()
+    refs = ["ok", "checks", "stt", "silent", "gone"]
+    editor, _ = _link(api, a["key"], user="Nika", can_edit=True)
+    viewer, _ = _link(api, a["key"], user="Ana")
+    assert api.put("/reports/settings", headers=editor, json={
+        "checks": ["semantic", "summary", "crm", "score"], "daily_max": 20}).status_code == 200
+    cid, jobs, item, job = _failure_fixture(api, a, day, refs)
+    words = json.dumps({"speakers": [{"role": "agent", "text": {"politeness": 90, "overall": "polite"}}]})
+    card = json.dumps({"weighted_total": 80, "dimensions": []})
+    credit = "Your credit balance is too low to access the Anthropic API. req_011CWxyz1"
+    failed = {"status": "error", "error": credit}
+    done = {"status": "done"}
+    job("ok", semantic=words, scoring=card)
+    item("ok", "done", json.dumps({c: done for c in ("semantic", "summary", "crm", "score")}))
+    job("checks")
+    item("checks", "done", json.dumps({c: failed for c in ("semantic", "summary", "crm", "score")}))
+    job("stt", "error", None, error="Transcription failed: credits")
+    item("stt", "error", error="Transcription failed: credits")
+    job("silent", "ready", "")
+    item("silent", "error", error=bulk.NOTHING_SAID)
+    job("gone", "error", None)
+    item("gone", "error", error="Transcription failed: credits")
+    _set("UPDATE audio_jobs SET audio_path = NULL WHERE id = $1", jobs["gone"])
+    for ref in ("ok",):
+        _set("INSERT INTO crm_results (client_id, job_id, form_key, form_version, result) "
+             "VALUES ($1, $2, 'f', 1, '{\"fields\": []}'::jsonb)", cid, jobs[ref])
+        _set("INSERT INTO call_summaries (principal_type, client_id, job_ids, summary) "
+             "VALUES ('tenant', $1, ARRAY[$2::uuid], '{\"short_summary\": \"s\"}'::jsonb)", cid, jobs[ref])
+
+    def row():
+        return next(d for d in api.get("/reports/runs", headers=editor).json()["days"] if d["day"] == day)
+
+    # 1. The Runs tab says what went wrong, once, not once per call and not with a request id.
+    r = row()
+    assert (r["failed"], r["check_errors"]) == (3, 1)
+    assert r["reasons"][0] == {"check": None, "error": "Transcription failed: credits", "calls": 2}
+    by = {(x["check"], x["error"]): x["calls"] for x in r["reasons"]}
+    assert by[("crm", "Your credit balance is too low to access the Anthropic API.")] == 1
+    assert (None, bulk.NOTHING_SAID) in by
+
+    # 2. Anyone can ask what a retry would do; nothing is started.
+    plan = api.get("/reports/retry", headers=viewer, params={"days": day})
+    assert plan.status_code == 200, plan.text
+    plan = plan.json()
+    assert (plan["calls"], plan["retryable"], plan["transcribe"]) == (4, 2, 1)
+    assert plan["runs"] == {"semantic": 2, "summary": 2, "crm": 2, "score": 2}
+    assert plan["units"] == 4 + 5 and plan["cannot"] == {"nothing_said": 1, "audio_gone": 1}
+    assert api.get("/reports/retry", headers=viewer, params={"days": "tomorrow"}).status_code == 400
+    assert api.get("/reports/retry", headers=viewer, params={"days": ","}).status_code == 400
+
+    # 3. Only an editing link starts it, and it needs exactly one of days / calls.
+    assert api.post("/reports/retry", headers=viewer, json={"days": [day]}).status_code == 403
+    for bad in ({}, {"days": [day], "refs": ["x"]}, {"days": ["nope"]},
+                {"days": [(datetime.now(TBILISI).date() + timedelta(days=1)).isoformat()]}):
+        assert api.post("/reports/retry", headers=editor, json=bad).status_code == 400, bad
+    before = _units(cid)
+    out = api.post("/reports/retry", headers=editor, json={"days": [day]})
+    assert out.status_code == 201, out.text
+    out = out.json()
+    assert (out["calls"], out["units"], out["remaining"], out["skipped"]) == (2, 9, 0, 0)
+    assert out["cannot"] == {"nothing_said": 1, "audio_gone": 1}
+    assert _units(cid) - before == 9                       # what was shown is what was paid
+
+    # 4. The recording is the same one (History has no second row), the day's run holds the new
+    #    items, and the Runs tab follows: two on their way, the two that cannot run are still there.
+    items = sql(lambda c: c.fetch(
+        "SELECT i.external_ref, i.status, i.job_id, i.checks, r.backfill_day::text AS bd, r.origin "
+        "FROM bulk_items i JOIN bulk_runs r ON r.id = i.run_id WHERE i.client_id = $1 "
+        "AND i.external_ref = ANY($2) ORDER BY i.created_at DESC LIMIT 2", cid, ["checks", "stt"]))
+    assert {x["external_ref"] for x in items} == {"checks", "stt"}
+    assert all(x["status"] == "queued" and x["bd"] == day and x["origin"] == "intake" for x in items)
+    assert {x["external_ref"]: x["job_id"] for x in items} == {"checks": jobs["checks"], "stt": jobs["stt"]}
+    stt = sql(lambda c: c.fetchrow("SELECT status, error FROM audio_jobs WHERE id = $1", jobs["stt"]))
+    assert (stt["status"], stt["error"]) == (bulk.JOB_STATUS, None)
+    r = row()
+    assert (r["in_progress"], r["failed"], r["check_errors"], r["analysed"]) == (2, 2, 0, 1)
+    assert {e["external_ref"] for e in r["errors"]} == {"silent", "gone"}
+
+    # 5. A second press does nothing: the calls are on their way, and the rest cannot run.
+    before = _units(cid)
+    again = api.post("/reports/retry", headers=editor, json={"days": [day]})
+    assert again.status_code == 200 and again.json()["calls"] == 0 and _units(cid) == before
+
+    # 6. A call is run again by itself, and only for what failed: the CRM form, once more.
+    job("checks", semantic=words, scoring=card)
+    _set("INSERT INTO call_summaries (principal_type, client_id, job_ids, summary) "
+         "VALUES ('tenant', $1, ARRAY[$2::uuid], '{\"short_summary\": \"s\"}'::jsonb)", cid, jobs["checks"])
+    item("checks", "done", json.dumps({"semantic": done, "summary": done, "score": done, "crm": failed}))
+    before = _units(cid)
+    one = api.post("/reports/retry", headers=editor, json={"refs": ["checks"]})
+    assert one.status_code == 201 and (one.json()["calls"], one.json()["units"]) == (1, 1)
+    assert _units(cid) - before == 1
+    newest = sql(lambda c: c.fetchrow(
+        "SELECT i.status, i.checks FROM bulk_items i WHERE i.client_id = $1 AND i.external_ref = 'checks' "
+        "ORDER BY i.created_at DESC LIMIT 1", cid))
+    todo = [k for k, v in bulk._checks_of(newest["checks"]).items() if v.get("status") != "skipped"]
+    assert newest["status"] == "queued" and todo == []        # the other three are marked kept
+    assert api.post("/reports/retry", headers=editor, json={"refs": ["ok"]}).status_code == 400
+
+    # 7. A retry is a call being analysed again, not a new call: it does not use up the day's maximum.
+    assert api.put("/reports/settings", headers=editor, json={"daily_max": 3}).status_code == 200
+    _meta(api, a["key"], day, ["fresh"])
+    got = _again(api, a["key"], "fresh", day)
+    assert got[1]["status"] == "queued", got       # 3 items in the day's run, 2 different calls, maximum 3
+
+    # 8. The change is in the log, with the name from the link.
+    log = api.get("/reports/settings", headers=editor).json()["changes"]
+    mine = [c for c in log if c["what"] == "retry"]
+    assert mine and mine[0]["actor"] == "Nika" and mine[0]["detail"]["calls"] in (1, 2)
+
+    # 9. Another workspace sees none of it.
+    other, _ = _link(api, ws["b"]["key"], can_edit=True)
+    assert api.post("/reports/retry", headers=other, json={"refs": ["checks"]}).status_code == 400
+    assert api.get("/reports/retry", headers=other, params={"days": day}).json()["calls"] == 0
+
+
+def test_a_retry_that_loses_a_race_or_hits_the_plan_limit_leaves_nothing_behind(
+        api, ws, media_tmp, monkeypatch):
+    a = ws["a"]
+    day = (datetime.now(TBILISI).date() - timedelta(days=3)).isoformat()
+    editor, _ = _link(api, a["key"], can_edit=True)
+    assert api.put("/reports/settings", headers=editor,
+                   json={"checks": ["semantic", "score"]}).status_code == 200
+    cid, jobs, item, job = _failure_fixture(api, a, day, ["r1", "r2", "r3", "race"])
+    failed = json.dumps({c: {"status": "error", "error": "provider down"} for c in ("semantic", "score")})
+    for ref in jobs:
+        job(ref)
+        item(ref, "done", failed)
+
+    # A placeholder whose upload died long ago is no file: the call is still failed and runs.
+    _set("INSERT INTO bulk_items (run_id, client_id, filename, external_ref, status, created_at) "
+         "SELECT run_id, client_id, filename, external_ref, 'receiving', now() - interval '3 hours' "
+         "FROM bulk_items WHERE client_id = $1 AND external_ref = 'r1'", cid)
+    plan = api.get("/reports/retry", headers=editor, params={"days": day}).json()
+    assert (plan["calls"], plan["retryable"]) == (4, 4)
+
+    # Somebody else started 'race' between the plan and the placeholder: no second item, no unit.
+    real = intake._needs
+
+    async def racing(conn, client_id, job_ids, checks):
+        out = await real(conn, client_id, job_ids, checks)
+        await conn.execute(
+            "INSERT INTO bulk_items (run_id, client_id, job_id, filename, external_ref, status) "
+            "SELECT run_id, client_id, job_id, filename, external_ref, 'queued' FROM bulk_items "
+            "WHERE client_id = $1 AND external_ref = 'race' ORDER BY created_at DESC LIMIT 1", cid)
+        return out
+    monkeypatch.setattr(intake, "_needs", racing)
+    before = _units(cid)
+    got = api.post("/reports/retry", headers=editor, json={"refs": ["race"]}).json()
+    assert (got["calls"], got["skipped"]) == (0, 1) and _units(cid) == before
+    monkeypatch.setattr(intake, "_needs", real)
+    n = sql(lambda c: c.fetchval("SELECT count(*) FROM bulk_items WHERE client_id = $1 "
+                                 "AND external_ref = 'race'", cid))
+    assert n == 2
+
+    # The plan's limit stops the rest, says why, and leaves no placeholder.
+    from fastapi import HTTPException
+    spent = {"n": 0}
+    real_reserve = intake.limits.reserve
+
+    async def limited(principal, kind, size=0):
+        spent["n"] += 1
+        if spent["n"] > 4:
+            raise HTTPException(status_code=429, detail="The plan's limit is reached.")
+        return await real_reserve(principal, kind, size)
+    monkeypatch.setattr(intake.limits, "reserve", limited)
+    got = api.post("/reports/retry", headers=editor, json={"refs": ["r1", "r2", "r3"]})
+    assert got.status_code == 201, got.text
+    got = got.json()
+    assert (got["calls"], got["units"], got["stopped"]) == (2, 4, "The plan's limit is reached.")
+    left = sql(lambda c: c.fetchval(
+        "SELECT count(*) FROM bulk_items WHERE client_id = $1 AND status = 'receiving' "
+        "AND created_at > now() - interval '1 hour'", cid))
+    assert left == 0
+    spent["n"] = 99
+    none = api.post("/reports/retry", headers=editor, json={"refs": ["r3"]})
+    assert none.status_code == 429 and "limit" in none.json()["detail"]

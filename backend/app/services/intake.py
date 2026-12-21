@@ -20,6 +20,11 @@ sender. Everything else lives here and in the widget:
   its own, so ten days sent together do not share one day's 300, and a call that arrived before
   but failed (or lacks a check that is ticked now) is analysed again instead of answering
   "already" (`_redo_checks`). `day_list` is the table that person chooses from.
+* **retry** (2026-12-21): calls that arrived but could not be analysed (no credit at the AI
+  provider, a provider outage, a transcription that failed) are listed on the Runs tab with the
+  reason, and an editor runs them again from CQ's side: the stored recording or transcript is
+  used, only what failed or is missing runs, nothing is re-sent by the tenant. A retry is an
+  item in the run of the call's day, so every count of the Runs tab follows it.
 * **runs**: per call day, what arrived and how far the analysis got (the widget's Runs tab).
 * **re-score**: score a period again with the current rubric, from the stored transcripts.
 * **changes**: who changed what in the widget.
@@ -30,6 +35,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -53,6 +59,11 @@ MAX_MISSING_AUDIO = 1000
 RUNS_DAYS = 14
 MAX_RESCORE = 2000
 STALE_RECEIVING = "1 hour"     # an upload that died between its two steps is re-requested
+MAX_RETRY = 1000               # calls started again by one press (the rest stays for the next)
+MAX_RETRY_DAYS = 62
+MAX_RETRY_REFS = 200
+MAX_FAILED = 5000              # failed calls read at once
+REASON_LEN = 160
 
 
 class IntakeError(Exception):
@@ -309,36 +320,58 @@ async def _backfill_run(conn, client_id: str, day: date, mode: str, checks: list
         client_id, f"Calls of {day.isoformat()} sent again", mode, checks, actor, day)
 
 
+async def _needs(conn, client_id: str, job_ids: list, checks: list[str]) -> dict[str, dict]:
+    """What each stored call still needs of `checks`, by job id (any number of calls, four
+    queries): {"why": None | "gone" | "audio_gone", "transcribe": bool, "run": [checks]}.
+    "gone" = the recording row was deleted; "audio_gone" = no transcript and no stored audio, so
+    nothing can be read again. An empty "run" = nothing is missing."""
+    ids = list(dict.fromkeys(str(j) for j in job_ids if j))
+    out: dict[str, dict] = {j: {"why": "gone", "transcribe": False, "run": []} for j in ids}
+    if not ids:
+        return out
+    jobs = await conn.fetch(
+        f"""SELECT j.id, COALESCE(btrim(j.transcript), '') <> '' AS transcribed,
+                   j.audio_path IS NOT NULL AS has_audio, j.scoring IS NOT NULL AS has_score,
+                   {_HAS_CHECK_SQL["factcheck"]} AS has_factcheck,
+                   {_HAS_CHECK_SQL["semantic"]} AS has_semantic
+              FROM audio_jobs j WHERE j.client_id = $1::uuid AND j.id = ANY($2::uuid[])""",
+        client_id, ids)
+    crm = {str(r["job_id"]) for r in await conn.fetch(
+        "SELECT DISTINCT job_id FROM crm_results WHERE client_id = $1::uuid "
+        "AND job_id = ANY($2::uuid[])", client_id, ids)}
+    summary = {str(r["j"]) for r in await conn.fetch(
+        "SELECT job_ids[1] AS j FROM call_summaries WHERE client_id = $1::uuid "
+        "AND cardinality(job_ids) = 1 AND job_ids[1] = ANY($2::uuid[])", client_id, ids)}
+    nothing = {str(r["job_id"]) for r in await conn.fetch(
+        "SELECT DISTINCT job_id FROM bulk_items WHERE client_id = $1::uuid "
+        "AND job_id = ANY($2::uuid[]) AND checks -> 'factcheck' ->> 'error' = $3",
+        client_id, ids, bulk.NOTHING_TO_CHECK)}
+    for job in jobs:
+        key = str(job["id"])
+        if not job["transcribed"]:
+            out[key] = ({"why": None, "transcribe": True, "run": list(checks)} if job["has_audio"]
+                        else {"why": "audio_gone", "transcribe": False, "run": []})
+            continue
+        has = {"factcheck": job["has_factcheck"], "semantic": job["has_semantic"],
+               "score": job["has_score"], "crm": key in crm, "summary": key in summary}
+        run = [c for c in checks if not has[c] and not (c == "factcheck" and key in nothing)]
+        # The score reads the fact-check and the tone check: a new one of either makes it stale.
+        if "score" in checks and "score" not in run and any(c in run for c in MEASURED):
+            run.append("score")
+        out[key] = {"why": None, "transcribe": False, "run": run}
+    return out
+
+
 async def _redo_checks(conn, client_id: str, job_id, checks: list[str]) -> dict | None:
     """What a call that arrived before still needs of today's `checks`: {"transcribe": bool,
     "run": [checks]}. None = its recording cannot be used (deleted, or no transcript and no stored
     audio), so the file just sent is taken as a new one. An empty "run" = nothing is missing."""
     if job_id is None:
         return None
-    job = await conn.fetchrow(
-        f"""SELECT COALESCE(btrim(j.transcript), '') <> '' AS transcribed,
-                   j.audio_path IS NOT NULL AS has_audio, j.scoring IS NOT NULL AS has_score,
-                   {_HAS_CHECK_SQL["factcheck"]} AS has_factcheck,
-                   {_HAS_CHECK_SQL["semantic"]} AS has_semantic,
-                   EXISTS (SELECT 1 FROM crm_results c WHERE c.client_id = j.client_id
-                                                         AND c.job_id = j.id) AS has_crm,
-                   EXISTS (SELECT 1 FROM call_summaries u WHERE u.client_id = j.client_id
-                                                            AND u.job_ids = ARRAY[j.id]) AS has_summary,
-                   EXISTS (SELECT 1 FROM bulk_items b WHERE b.client_id = j.client_id
-                              AND b.job_id = j.id AND b.checks -> 'factcheck' ->> 'error' = $3)
-                       AS nothing_to_check
-              FROM audio_jobs j WHERE j.id = $1 AND j.client_id = $2::uuid""",
-        job_id, client_id, bulk.NOTHING_TO_CHECK)
-    if job is None:
+    need = (await _needs(conn, client_id, [job_id], checks)).get(str(job_id))
+    if need is None or need["why"]:
         return None
-    if not job["transcribed"]:
-        return {"transcribe": True, "run": list(checks)} if job["has_audio"] else None
-    run = [c for c in checks if not job[f"has_{c}"]
-           and not (c == "factcheck" and job["nothing_to_check"])]
-    # The score reads the fact-check and the tone check: a new one of either makes it stale.
-    if "score" in checks and "score" not in run and any(c in run for c in MEASURED):
-        run.append("score")
-    return {"transcribe": False, "run": run}
+    return {"transcribe": need["transcribe"], "run": need["run"]}
 
 
 async def _intake_run(conn, client_id: str, day: date, mode: str, checks: list[str],
@@ -424,7 +457,8 @@ async def add_audio(principal: Principal, *, external_ref: str | None, filename:
             if refill:
                 run = await _backfill_run(conn, client_id, refill, mode, checks, actor)
                 used = await conn.fetchval(
-                    f"""SELECT count(*) FROM bulk_items i JOIN bulk_runs r ON r.id = i.run_id
+                    f"""SELECT count(DISTINCT i.external_ref) FROM bulk_items i
+                         JOIN bulk_runs r ON r.id = i.run_id
                          WHERE r.client_id = $1 AND r.origin = '{ORIGIN}' AND r.backfill_day = $2
                            AND i.created_at >= $3 AND i.status <> 'over_limit'""",
                     client_id, refill, _start_of(day))
@@ -532,24 +566,69 @@ SELECT m.day,
  GROUP BY 1
 """
 
-# Only a call's newest file counts: an error that a backfill has since put right is not listed.
-_ERRORS = f"""
+# The calls that arrived and could not be analysed: a call's NEWEST file is the failed one (an
+# error that a retry or a backfill has since put right is not listed), and a placeholder whose
+# upload died an hour ago is no file. $2/$3 bound the call's day, $4 = only these calls (or NULL).
+_FAILED = f"""
 WITH it AS (
-    SELECT DISTINCT ON (b.external_ref) b.external_ref, b.status, b.error, b.checks, b.created_at,
-           m.operator_name, m.operator_id,
-           (COALESCE(m.call_started_at, m.created_at) AT TIME ZONE '{TZ_NAME}')::date AS day
+    SELECT DISTINCT ON (b.external_ref) b.id, b.external_ref, b.status, b.error, b.checks,
+           b.job_id, b.filename, b.size_bytes, b.created_at, m.operator_name, m.operator_id,
+           (COALESCE(m.call_started_at, m.created_at, b.created_at) AT TIME ZONE '{TZ_NAME}')::date
+               AS day
       FROM bulk_items b
       JOIN bulk_runs r ON r.id = b.run_id AND r.origin = '{ORIGIN}'
-      JOIN call_meta m ON m.client_id = b.client_id AND m.external_ref = b.external_ref
-     WHERE b.client_id = $1 AND COALESCE(m.call_started_at, m.created_at) >= $2
+      LEFT JOIN call_meta m ON m.client_id = b.client_id AND m.external_ref = b.external_ref
+     WHERE b.client_id = $1 AND b.external_ref IS NOT NULL
+       AND NOT (b.status = 'receiving' AND b.created_at < now() - interval '{STALE_RECEIVING}')
+       AND COALESCE(m.call_started_at, m.created_at, b.created_at) >= $2
+       AND COALESCE(m.call_started_at, m.created_at, b.created_at) < $3
+       AND ($4::text[] IS NULL OR b.external_ref = ANY($4::text[]))
      ORDER BY b.external_ref, b.created_at DESC
 )
-SELECT day, external_ref, operator_name, operator_id, status, error, checks
+SELECT id, day, external_ref, operator_name, operator_id, status, error, checks, job_id, filename,
+       size_bytes
   FROM it
  WHERE status = 'error' OR (status = 'done' AND jsonb_path_exists(
            checks, '$.* ? (@.status == "error")'))
- ORDER BY created_at DESC LIMIT 200
+ ORDER BY created_at DESC LIMIT {MAX_FAILED}
 """
+
+
+def _checks_json(raw) -> dict:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _failed_of(row) -> dict[str, str | None]:
+    """The checks of a failed call that errored: {check: the provider's sentence}."""
+    return {k: (v or {}).get("error") for k, v in _checks_json(row["checks"]).items()
+            if isinstance(v, dict) and v.get("status") == "error"}
+
+
+_REQUEST_ID = re.compile(r"\b(?:req|request)_[A-Za-z0-9]+\b")
+
+
+def _clean(text) -> str:
+    """One provider sentence, comparable between calls: no request ids, one line."""
+    return re.sub(r"\s+", " ", _REQUEST_ID.sub("", str(text or ""))).strip()[:REASON_LEN]
+
+
+def _reasons(rows) -> list[dict]:
+    """Why the calls failed, most common first: {check (None = the call itself), error, calls}."""
+    groups: dict[tuple, int] = {}
+    for r in rows:
+        if r["status"] == "error":
+            keys = [(None, _clean(r["error"]))]
+        else:
+            keys = [(c, _clean(e)) for c, e in _failed_of(r).items()]
+        for key in keys:
+            groups[key] = groups.get(key, 0) + 1
+    ranked = sorted(groups.items(), key=lambda kv: -kv[1])
+    return [{"check": c, "error": e, "calls": n} for (c, e), n in ranked[:5]]
 
 
 async def runs(client_id: str, days: int = RUNS_DAYS) -> dict:
@@ -562,22 +641,17 @@ async def runs(client_id: str, days: int = RUNS_DAYS) -> dict:
         declared = {r["day"]: r for r in await conn.fetch(
             "SELECT day, calls, picked, received_at FROM call_days "
             "WHERE client_id = $1 AND day >= $2", client_id, since)}
-        errors = await conn.fetch(_ERRORS, client_id, _start_of(since))
+        errors = await conn.fetch(_FAILED, client_id, _start_of(since),
+                                  _start_of(today() + timedelta(days=1)), None)
     by_day: dict[date, list] = {}
+    rows_of: dict[date, list] = {}
     for e in errors:
-        checks = e["checks"]
-        if isinstance(checks, str):
-            try:
-                checks = json.loads(checks)
-            except ValueError:
-                checks = {}
-        failed = {k: (v or {}).get("error") for k, v in (checks or {}).items()
-                  if isinstance(v, dict) and v.get("status") == "error"}
+        rows_of.setdefault(e["day"], []).append(e)
         by_day.setdefault(e["day"], []).append({
             "external_ref": e["external_ref"],
             "operator": e["operator_name"] or e["operator_id"],
             "error": e["error"] if e["status"] == "error" else None,
-            "checks": failed})
+            "checks": _failed_of(e)})
     out = []
     d = today()
     while d >= since:
@@ -588,10 +662,180 @@ async def runs(client_id: str, days: int = RUNS_DAYS) -> dict:
                         "declared": None if k is None else {
                             "calls": k["calls"], "picked": k["picked"],
                             "received_at": _iso(k["received_at"])},
-                        "errors": by_day.get(d, [])[:20]})
+                        "errors": by_day.get(d, [])[:20],
+                        "error_calls": len(rows_of.get(d, [])),
+                        "reasons": _reasons(rows_of.get(d, []))})
             out.append(row)
         d -= timedelta(days=1)
     return {"days": out, "since": since.isoformat()}
+
+
+# ---- retry the calls that failed ------------------------------------------------------------------------
+# Decided 2026-12-21 (GPI): the tenant's system delivered, but CQ could not analyse a call (no credit at
+# the AI provider, an outage), so the Runs tab shows those calls with the reason and an editor runs them
+# again from here. Nothing is re-sent: the stored recording or transcript is read again, only what failed or
+# is missing runs (`_needs`), and the call's newest file decides whether it is "failed" at all.
+def _selection(days, refs) -> tuple[list[date], list[str]]:
+    ds = sorted({_parse_day(d) for d in (days or [])})
+    rs = sorted({str(r).strip()[:call_meta.MAX_REF] for r in (refs or []) if str(r).strip()})
+    if bool(ds) == bool(rs):
+        raise IntakeError(400, "Choose days or calls, one of the two.", "selection")
+    if len(ds) > MAX_RETRY_DAYS:
+        raise IntakeError(400, f"Choose at most {MAX_RETRY_DAYS} days.", "selection")
+    if len(rs) > MAX_RETRY_REFS:
+        raise IntakeError(400, f"Choose at most {MAX_RETRY_REFS} calls.", "selection")
+    return ds, rs
+
+
+async def _validated(principal: Principal, settings: dict) -> tuple[str, list[str]]:
+    try:
+        return await bulk.validate(principal, settings["mode"], settings["checks"])
+    except bulk.BulkError as exc:
+        raise _from_bulk(exc) from exc
+    except HTTPException as exc:
+        raise IntakeError(exc.status_code, str(exc.detail)) from exc
+
+
+async def _candidates(conn, client_id: str, days: list[date], refs: list[str]) -> list:
+    """The failed calls of the chosen days (or the chosen calls), oldest day first."""
+    if days:
+        since, until = _start_of(min(days)), _start_of(max(days) + timedelta(days=1))
+    else:
+        since, until = _start_of(date(2000, 1, 1)), _start_of(today() + timedelta(days=1))
+    rows = await conn.fetch(_FAILED, client_id, since, until, refs or None)
+    keep = set(days)
+    rows = [r for r in rows if not keep or r["day"] in keep]
+    return sorted(rows, key=lambda r: (r["day"], r["external_ref"]))
+
+
+def _decide(row, needs: dict) -> tuple[str | None, dict | None]:
+    """(why this call cannot run again | None, what it needs)."""
+    if row["status"] == "error" and row["error"] == bulk.NOTHING_SAID:
+        return "nothing_said", None          # a good transcription of silence: the same again
+    need = needs.get(str(row["job_id"])) if row["job_id"] else None
+    if need is None:
+        return "gone", None
+    if need["why"]:
+        return need["why"], None
+    if not need["run"]:
+        return "nothing_to_run", None        # what failed is no longer ticked in Settings
+    return None, need
+
+
+async def retry_plan(client_id: str, *, days=None, refs=None) -> dict:
+    """What a retry of these days would do, before anyone presses the button: calls that can
+    run again, why the others cannot, what runs, and the units it uses."""
+    ds, rs = _selection(days, refs)
+    settings = await get_settings(client_id)
+    mode, checks = await _validated(workspace(client_id), settings)
+    async with pool().acquire() as conn:
+        rows = await _candidates(conn, client_id, ds, rs)
+        needs = await _needs(conn, client_id, [r["job_id"] for r in rows if r["job_id"]], checks)
+    runs: dict[str, int] = {}
+    cannot: dict[str, int] = {}
+    ok = transcribe = units = 0
+    for r in rows:
+        why, need = _decide(r, needs)
+        if why:
+            cannot[why] = cannot.get(why, 0) + 1
+            continue
+        ok += 1
+        transcribe += 1 if need["transcribe"] else 0
+        units += len(need["run"]) + (1 if need["transcribe"] else 0)
+        for c in need["run"]:
+            runs[c] = runs.get(c, 0) + 1
+    return {"calls": len(rows), "retryable": ok, "transcribe": transcribe, "runs": runs,
+            "units": units, "cannot": cannot, "mode": mode, "checks": list(checks),
+            "reasons": _reasons(rows), "cap": MAX_RETRY}
+
+
+async def retry_calls(client_id: str, *, days=None, refs=None, actor: str | None) -> dict:
+    """Run the failed calls of the chosen days (or the chosen calls) again, with the settings of
+    this moment. One new item per call in the run of the call's day; the recording row is the
+    same, so History has no second row. A plan limit stops the rest with its own sentence."""
+    ds, rs = _selection(days, refs)
+    principal = workspace(client_id)
+    settings = await get_settings(client_id)
+    mode, checks = await _validated(principal, settings)
+    async with pool().acquire() as conn:
+        rows = await _candidates(conn, client_id, ds, rs)
+        needs = await _needs(conn, client_id, [r["job_id"] for r in rows if r["job_id"]], checks)
+    todo, cannot = [], {}
+    for r in rows:
+        why, need = _decide(r, needs)
+        if why:
+            cannot[why] = cannot.get(why, 0) + 1
+        else:
+            todo.append((r, need))
+    if not rows:
+        raise IntakeError(400, "No failed calls to try again.", "empty")
+    remaining = max(0, len(todo) - MAX_RETRY)
+    started = units = skipped = 0
+    stopped = None
+    for row, need in todo[:MAX_RETRY]:
+        ref = row["external_ref"]
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))",
+                                   f"intake:{client_id}")
+                await conn.execute(
+                    f"""DELETE FROM bulk_items b USING bulk_runs r
+                         WHERE r.id = b.run_id AND r.origin = '{ORIGIN}' AND b.client_id = $1
+                           AND b.external_ref = $2 AND b.status = 'receiving'
+                           AND b.created_at < now() - interval '{STALE_RECEIVING}'""",
+                    client_id, ref)
+                newest = await conn.fetchval(
+                    f"""SELECT b.id FROM bulk_items b
+                          JOIN bulk_runs r ON r.id = b.run_id AND r.origin = '{ORIGIN}'
+                         WHERE b.client_id = $1 AND b.external_ref = $2
+                         ORDER BY b.created_at DESC LIMIT 1""", client_id, ref)
+                if newest != row["id"]:        # another press, or the sender, got there first
+                    skipped += 1
+                    continue
+                run = await _backfill_run(conn, client_id, row["day"], mode, checks, actor)
+                item_id = await conn.fetchval(
+                    """INSERT INTO bulk_items (run_id, client_id, job_id, filename, size_bytes,
+                                               external_ref, status)
+                       VALUES ($1, $2, $3, $4, $5, $6, 'receiving') RETURNING id""",
+                    run["id"], client_id, row["job_id"], row["filename"] or "call",
+                    row["size_bytes"] or 0, ref)
+        try:
+            if need["transcribe"]:
+                await limits.reserve(principal, "analyses", int(row["size_bytes"] or 0))
+            for _ in need["run"]:
+                await limits.reserve(principal, "analyses")
+        except Exception as exc:  # noqa: BLE001 — the placeholder must not outlive a refusal
+            async with pool().acquire() as conn:
+                await conn.execute("DELETE FROM bulk_items WHERE id = $1 AND client_id = $2",
+                                   item_id, client_id)
+            if isinstance(exc, HTTPException):
+                stopped = str(exc.detail)
+                break
+            raise
+        states = {c: {"status": "skipped", "error": KEPT}
+                  for c in run["checks"] if c not in need["run"]}
+        async with pool().acquire() as conn:
+            if need["transcribe"]:
+                await conn.execute("UPDATE audio_jobs SET status = $3, error = NULL "
+                                   "WHERE id = $1::uuid AND client_id = $2::uuid",
+                                   row["job_id"], client_id, bulk.JOB_STATUS)
+            await conn.execute("UPDATE bulk_items SET status = 'queued', checks = $3::jsonb "
+                               "WHERE id = $1 AND client_id = $2",
+                               item_id, client_id, json.dumps(states))
+            await conn.execute("UPDATE bulk_runs SET status = 'running', finished_at = NULL, "
+                               "started_at = COALESCE(started_at, now()) "
+                               "WHERE id = $1 AND client_id = $2", run["id"], client_id)
+        started += 1
+        units += len(need["run"]) + (1 if need["transcribe"] else 0)
+    if started or stopped:
+        async with pool().acquire() as conn:
+            await _log(conn, client_id, actor, "retry",
+                       {"days": [d.isoformat() for d in ds] or None, "calls": started,
+                        "units": units, "stopped": stopped})
+    if not started and stopped:
+        raise IntakeError(429, stopped, "limit")
+    return {"calls": started, "units": units, "retryable": len(todo), "cannot": cannot,
+            "skipped": skipped, "remaining": remaining, "stopped": stopped}
 
 
 # ---- re-score a period -------------------------------------------------------------------------------

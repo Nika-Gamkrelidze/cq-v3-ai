@@ -9,8 +9,8 @@
 
 import { Fragment, useEffect, useState } from 'react';
 import {
-  get, ReportApiError, send, type Change, type Rescore, type Rubric, type RubricDim, type Runs,
-  type Settings,
+  get, ReportApiError, send, type Change, type Rescore, type RetryPlan, type RetryResult,
+  type Rubric, type RubricDim, type RunDay, type Runs, type Settings,
 } from './api';
 import s from './report.module.css';
 import { when, type T } from './views';
@@ -20,10 +20,101 @@ function errorText(e: unknown, t: T): string {
 }
 
 // ---- Runs ------------------------------------------------------------------------------------------
-export function RunsView({ t, reload }: { t: T; reload: number }) {
+/** Calls CQ could not analyse, with the reason, and (for an editing link) a way to run them again
+    from the stored recordings: nothing is sent from the tenant's system (docs/REPORTS.md §1.5). */
+function Problems({ day, t, edit, onChange }: { day: RunDay; t: T; edit: boolean; onChange: () => void }) {
+  const [plan, setPlan] = useState<RetryPlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const what = (c: string | null) => (c ? t('rep.check.' + c) : t('rep.retry.call'));
+  const run = async (body: { days: string[] } | { refs: string[] }) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await send<RetryResult>('POST', '/reports/retry', body);
+      const parts = [r.calls ? t('rep.retry.started', { n: r.calls, units: r.units }) : t('rep.retry.nostart')];
+      if (r.stopped) parts.push(t('rep.retry.stopped', { n: r.calls, why: r.stopped }));
+      if (r.remaining) parts.push(t('rep.retry.more', { m: r.remaining }));
+      setNote({ kind: r.stopped ? 'err' : 'ok', text: parts.join(' ') });
+      setPlan(null);
+      onChange();
+    } catch (e) {
+      setNote({ kind: 'err', text: errorText(e, t) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const ask = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      setPlan(await get<RetryPlan>('/reports/retry', { days: day.day }));
+    } catch (e) {
+      setNote({ kind: 'err', text: errorText(e, t) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cannot = plan ? Object.entries(plan.cannot).map(([why, n]) => t('rep.retry.c.' + why, { n })).join('; ') : '';
+  return (
+    <div className={s.problems}>
+      <strong>{t('rep.retry.why')}</strong>
+      <ul className={s.reasons}>
+        {day.reasons.map((r, i) => (
+          <li key={i}><b>{r.calls}</b> <span className={s.muted}>{what(r.check)}:</span> {r.error || '—'}</li>
+        ))}
+      </ul>
+      {edit && !plan ? (
+        <button type="button" className="ghost" disabled={busy} onClick={() => void ask()}>{t('rep.retry.start')}</button>
+      ) : null}
+      {plan ? (
+        <div className="msg">
+          <div>
+            {plan.retryable
+              ? t('rep.retry.confirm', { n: Math.min(plan.retryable, plan.cap), day: day.day, units: plan.units })
+              : t('rep.retry.none')}
+          </div>
+          {plan.retryable > plan.cap ? <div>{t('rep.retry.cap', { n: plan.cap })}</div> : null}
+          {cannot ? <div className={s.muted}>{t('rep.retry.cannot', { list: cannot })}</div> : null}
+          <div className="inline" style={{ gap: 8, marginTop: 8 }}>
+            {plan.retryable ? (
+              <button type="button" className="primary" disabled={busy} onClick={() => void run({ days: [day.day] })}>
+                {t('rep.retry.yes')}
+              </button>
+            ) : null}
+            <button type="button" className="ghost" disabled={busy} onClick={() => setPlan(null)}>{t('rep.res.cancel')}</button>
+          </div>
+        </div>
+      ) : null}
+      {note ? <div className={`msg ${note.kind}`}>{note.text}</div> : null}
+      <ul className={s.errList}>
+        {day.errors.map((e, i) => (
+          <li key={i} className={s.errRow}>
+            <span>
+              <span className={s.muted}>{e.operator || '—'} · {e.external_ref || '—'}: </span>
+              {e.error ? e.error.replace(/\s+req_\w+/g, '') : Object.keys(e.checks).map(c => t('rep.check.' + c)).join(', ')}
+            </span>
+            {edit && e.external_ref ? (
+              <button type="button" className="ghost" disabled={busy}
+                      onClick={() => void run({ refs: [e.external_ref as string] })}>{t('rep.retry.one')}</button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {day.error_calls > day.errors.length ? (
+        <div className={s.muted} style={{ fontSize: 12 }}>
+          {t('rep.retry.shown', { n: day.errors.length, total: day.error_calls })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function RunsView({ t, reload, edit }: { t: T; reload: number; edit: boolean }) {
   const [data, setData] = useState<Runs | null>(null);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     let live = true;
     setErr('');
@@ -31,7 +122,7 @@ export function RunsView({ t, reload }: { t: T; reload: number }) {
       .then(r => { if (live) setData(r); })
       .catch(e => { if (live) setErr(errorText(e, t)); });
     return () => { live = false; };
-  }, [t, reload]);
+  }, [t, reload, again]);
   if (err) return <div className="msg err">{err}</div>;
   if (!data) return <div className={s.center}>{t('rep.loading')}</div>;
   const cols: [keyof Runs['days'][number], string][] = [
@@ -67,6 +158,11 @@ export function RunsView({ t, reload }: { t: T; reload: number }) {
                                                        at: when(d.declared.received_at) })
                             : t('rep.runs.notsent')}
                         </div>
+                        {problems ? (
+                          <div style={{ fontSize: 11.5, marginTop: 2 }}>
+                            <span className={s.warn}>{open === d.day ? t('rep.retry.hide') : t('rep.retry.open', { n: d.error_calls })}</span>
+                          </div>
+                        ) : null}
                       </td>
                       {cols.map(([k]) => {
                         const v = Number(d[k] || 0);
@@ -77,15 +173,7 @@ export function RunsView({ t, reload }: { t: T; reload: number }) {
                     {open === d.day ? (
                       <tr>
                         <td colSpan={cols.length + 1}>
-                          <strong>{t('rep.runs.errors')}</strong>
-                          <ul className={s.errList}>
-                            {d.errors.map((e, i) => (
-                              <li key={i}>
-                                <span className={s.muted}>{e.operator || '—'} · {e.external_ref || '—'}: </span>
-                                {e.error || Object.entries(e.checks).map(([c, m]) => `${t('rep.check.' + c)}: ${m || '—'}`).join('; ')}
-                              </li>
-                            ))}
-                          </ul>
+                          <Problems day={d} t={t} edit={edit} onChange={() => setAgain(n => n + 1)} />
                         </td>
                       </tr>
                     ) : null}
@@ -104,6 +192,9 @@ export function RunsView({ t, reload }: { t: T; reload: number }) {
 function changeText(c: Change, t: T): string {
   const d = c.detail || {};
   if (c.what === 'rubric') return t('rep.log.rubric', { v: String(d.version ?? '') });
+  if (c.what === 'retry') {
+    return t('rep.log.retry', { n: Number(d.calls ?? 0), units: Number(d.units ?? 0) });
+  }
   if (c.what === 'rescore') {
     return t('rep.log.rescore', { from: String(d.from ?? ''), to: String(d.to ?? ''), n: Number(d.calls ?? 0) });
   }

@@ -57,6 +57,7 @@ export default function EmbeddedReport() {
   const [tab, setTab] = useState<Tab>('overview');
   const [callId, setCallId] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [edit, setEdit] = useState(false);
   const parent = useRef<string | null>(null);
 
   // Filters.
@@ -87,6 +88,7 @@ export default function EmbeddedReport() {
     post<Session>('/reports/session', { ticket, parent: parent.current })
       .then(sess => {
         setToken(sess.token);
+        setEdit(!!sess.options.can_edit);
         setLang(sess.options.lang || 'ka');
         setWeak(Number(sess.options.weak_below) || 70);
         document.documentElement.setAttribute('data-theme', sess.options.theme || 'light');
@@ -253,7 +255,7 @@ export default function EmbeddedReport() {
           : <CallsList params={params} t={t} weak={weak} reload={reload}
                        onOpen={r => { if (r.id) { setCallId(r.id); window.scrollTo(0, 0); } }} />
       ) : null}
-      {tab === 'runs' ? <RunsView t={t} reload={reload} /> : null}
+      {tab === 'runs' ? <RunsView t={t} reload={reload} edit={edit} /> : null}
       {tab === 'settings' ? <SettingsView t={t} /> : null}
       {tab === 'rubric' ? <RubricView t={t} /> : null}
     </div>

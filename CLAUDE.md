@@ -558,6 +558,14 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   (`intake._redo_checks`), from its stored recording. `GET /v1/calls/days` lists the days. The
   call page shows the CRM form, the summary and the reason of a failed check: until then both
   were filled, paid for and shown nowhere in the report.
+  **Failed calls run again from CQ's side** (2026-12-21; REPORTS.md §5.1): the Runs tab names why
+  calls failed (`runs()[].reasons`) and an editing link runs them again from the stored recording
+  or transcript, with no resend (`intake.retry_plan` / `retry_calls`, `GET|POST /reports/retry`).
+  Do not undo: one new item per call in the call day's backfill run, under the intake advisory
+  lock and only if the failed item is still the call's newest (two presses cannot double-run);
+  units are reserved after the placeholder and it is deleted on a refusal; `_needs` is the one
+  rule of "what is missing" shared with the backfill; a backfill's daily maximum counts DISTINCT
+  calls so a retry never uses it up; silence (`NOTHING_SAID`) is never retried.
   **Redesign, same day — the widget holds every analysis setting** (`services/intake.py`,
   `app/embed/report/manage.tsx`; owner: "everything through the embedded widget, only audios and
   metadata are saved on IRAO's side"). The tenant keeps ONE setting (calls a day it picks: every

@@ -200,6 +200,9 @@ Dates are the calls' own start times in Tbilisi time.
 
 * **Runs** — per call day (last 31 days): calls and picked as the sender declared them, audio
   received, analysed, in progress, failed, over the maximum, audio missing; the day's errors.
+  A day with failed calls opens to **why they failed** (the provider's own sentence, counted per
+  check, request ids removed) and, for an editing link, **Run the failed calls again** and a
+  **Try again** per call — see 5.1.
 * **Settings** — the checks (tone from the words, score, fact-check, summary, CRM form), the mode
   (**Economy**: the AI work at the provider's batch price, results within 24 h; **Now**: full price,
   minutes), CQ's **maximum calls a day** (a safety net against a sender that sends far more than
@@ -219,6 +222,31 @@ Dates are the calls' own start times in Tbilisi time.
 * Every change (settings, rubric, re-score) is listed under Settings with the name from the link.
 
 A view-only link shows the same tabs without the controls.
+
+### 5.1 Failed calls, run again from CQ's side
+
+The tenant delivered, but CQ could not analyse (the AI account had no credit, a provider was
+down, a transcription failed). Nothing needs to be sent again: CQ still holds the recording
+(up to the audio days) and the transcript.
+
+* `GET /reports/retry?days=YYYY-MM-DD[,…]` (any link) — the plan: failed calls, how many can run
+  again, what runs, the **units**, and why the rest cannot.
+* `POST /reports/retry` (editing link) with `{"days": [...]}` (≤ 62) or `{"refs": [...]}` (≤ 200).
+  Answers 201 `{calls, units, retryable, remaining, skipped, cannot, stopped}`, 200 with
+  `calls: 0` when nothing started. At most 1,000 calls per press (`remaining` says how many
+  are left). A plan limit stops the rest (`stopped` holds its sentence); a 429 when not one started.
+* A call is **failed** when its newest file in an automatic run ended `error` (transcription), or
+  `done` with a check in `error`. Only what failed or is missing of today's Settings runs
+  (`intake._needs`, the same rule as a backfill); a transcription repeats only when there is no
+  transcript. One unit per check, plus one when it transcribes again.
+* **Cannot run again here** (`cannot`): `nothing_said` (silence, the same result again),
+  `audio_gone` (no transcript and the file was deleted: send it again from the tenant's system
+  as a backfill), `gone`, `nothing_to_run` (the failed check is no longer ticked).
+* A retry is one new item in the run of the call's day (`_backfill_run`), on the same recording
+  row, so the Runs counts follow it and History has no second row. It does not use up the day's
+  maximum (the maximum counts distinct calls), and two presses cannot run a call twice (the
+  newest item must still be the failed one, checked under the workspace's intake lock).
+* The change log records `retry` with the name from the link.
 
 ## 6. Decided with the owner
 
