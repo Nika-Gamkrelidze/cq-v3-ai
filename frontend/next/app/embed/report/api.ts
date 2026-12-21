@@ -108,6 +108,13 @@ export interface Dimension {
   rationale?: string | null; evidence?: unknown; source?: string | null;
   why?: ScoreWhy | null;
 }
+/** A CRM form the AI filled for the call: the reviewer's value where there is one. A yes/no value
+    is a boolean, worded here; null = nothing was said (or the tenant's CRM fills it itself). */
+export interface CrmForm {
+  form: string | null; status: 'draft' | 'approved'; filled_at: string; reviewed_at: string | null;
+  fields: { key: string; label: string; value: string | boolean | null; external: boolean;
+            missing: boolean; edited: boolean; quote: string | null }[];
+}
 export interface CallDetail {
   id: string; at: string; language: string | null; duration_s: number | null;
   meta: {
@@ -121,6 +128,9 @@ export interface CallDetail {
           politeness: number | null; flags: string[]; rationale: string | null }[] } | null;
   factcheck: { accuracy_score: number | null; counts: Record<string, number>;
                claims: { claim: string; verdict: string; rationale: string }[] } | null;
+  summary?: { text: string; key_points: string[]; action_items: string[] } | null;
+  crm?: CrmForm[];
+  failed_checks?: { check: string; error: string }[];
   transcript: string;
   segments: { speaker: string; start: number | null; end: number | null; text: string }[];
   audio_url: string | null;

@@ -82,16 +82,24 @@ async def get_missing(p: Principal = Depends(_workspace_writer)):
     return await intake.missing(str(p.client_id))
 
 
+@router.get("/v1/calls/days")
+async def get_days(days: int = Query(default=31, ge=1, le=intake.MAX_LIST_DAYS),
+                   p: Principal = Depends(_workspace_writer)):
+    return await intake.day_list(str(p.client_id), days)
+
+
 @router.post("/v1/calls/audio")
 async def post_call_audio(file: UploadFile = File(...),
                           external_ref: str | None = Form(default=None),
                           meta: str | None = Form(default=None),
+                          backfill_day: str | None = Form(default=None),
                           p: Principal = Depends(_workspace_writer)):
     data = await file.read()
     try:
         status, out = await intake.add_audio(
             p, external_ref=external_ref, filename=file.filename,
-            content_type=file.content_type, data=data, meta=meta, actor=p.audit_actor)
+            content_type=file.content_type, data=data, meta=meta, actor=p.audit_actor,
+            backfill_day=backfill_day)
     except intake.IntakeError as exc:
         return _err(exc.status, exc.detail, exc.code)
     return JSONResponse(status_code=status, content=out)

@@ -15,6 +15,11 @@ sender. Everything else lives here and in the widget:
   arrival day (`bulk_runs.origin = 'intake'`), which cq-worker runs like any bulk run.
 * **missing**: what CQ still lacks from the last 7 days — whole days, and picked calls whose audio
   never arrived. The sender asks every night and re-sends; it keeps no bookkeeping of its own.
+* **backfill** (2026-12-21): a person at the tenant's system sends chosen past days again, with
+  today's settings. Such audio carries `backfill_day`: the day gets a run and a daily maximum of
+  its own, so ten days sent together do not share one day's 300, and a call that arrived before
+  but failed (or lacks a check that is ticked now) is analysed again instead of answering
+  "already" (`_redo_checks`). `day_list` is the table that person chooses from.
 * **runs**: per call day, what arrived and how far the analysis got (the widget's Runs tab).
 * **re-score**: score a period again with the current rubric, from the stored transcripts.
 * **changes**: who changed what in the widget.
@@ -43,6 +48,7 @@ RESCORE = "rescore"
 DEFAULTS = {"checks": ["semantic", "score"], "mode": "economy", "daily_max": 300}
 MAX_DAILY = 5000
 MISSING_DAYS = 7
+MAX_LIST_DAYS = 60
 MAX_MISSING_AUDIO = 1000
 RUNS_DAYS = 14
 MAX_RESCORE = 2000
@@ -260,6 +266,81 @@ async def missing(client_id: str) -> dict:
                       for r in audio]}
 
 
+async def day_list(client_id: str, days: int = 31) -> dict:
+    """The last `days` days before today, newest first, every date included: was the day marked
+    complete, and what CQ has of it. The tenant's page for sending past days again reads it."""
+    days = max(1, min(int(days), MAX_LIST_DAYS))
+    now_day = today()
+    since = now_day - timedelta(days=days)
+    async with pool().acquire() as conn:
+        counted = {r["day"]: r for r in await conn.fetch(_RUNS, client_id, _start_of(since))}
+        declared = {r["day"]: r for r in await conn.fetch(
+            "SELECT day, calls, picked FROM call_days WHERE client_id = $1 AND day >= $2",
+            client_id, since)}
+    out = []
+    for back in range(1, days + 1):
+        d = now_day - timedelta(days=back)
+        c, k = counted.get(d), declared.get(d)
+        row = {key: int(c[key] or 0) if c else 0 for key in _DAY_COUNTS}
+        if k is not None:
+            row["calls"] = max(row["calls"], int(k["calls"]))
+        out.append({"day": d.isoformat(), "complete": k is not None, **row})
+    return {"days": out}
+
+
+async def _backfill_run(conn, client_id: str, day: date, mode: str, checks: list[str],
+                        actor: str | None):
+    """The run of a day being sent again: one per day of calls, per day it is sent, per setting (a
+    run's checks are fixed, and a backfill uses the settings of the moment). Caller holds the
+    workspace's intake lock."""
+    row = await conn.fetchrow(
+        f"""SELECT id, checks FROM bulk_runs
+             WHERE client_id = $1 AND origin = '{ORIGIN}' AND backfill_day = $2 AND mode = $3
+               AND checks = $4::text[] AND created_at >= $5 AND status <> 'cancelled'
+             ORDER BY created_at DESC LIMIT 1""",
+        client_id, day, mode, checks, _start_of(today()))
+    if row is not None:
+        return row
+    return await conn.fetchrow(
+        f"""INSERT INTO bulk_runs (client_id, name, mode, checks, role, created_by, origin,
+                                   backfill_day, status, started_at)
+            VALUES ($1, $2, $3, $4::text[], 'owner', $5, '{ORIGIN}', $6, 'running', now())
+            RETURNING id, checks""",
+        client_id, f"Calls of {day.isoformat()} sent again", mode, checks, actor, day)
+
+
+async def _redo_checks(conn, client_id: str, job_id, checks: list[str]) -> dict | None:
+    """What a call that arrived before still needs of today's `checks`: {"transcribe": bool,
+    "run": [checks]}. None = its recording cannot be used (deleted, or no transcript and no stored
+    audio), so the file just sent is taken as a new one. An empty "run" = nothing is missing."""
+    if job_id is None:
+        return None
+    job = await conn.fetchrow(
+        f"""SELECT COALESCE(btrim(j.transcript), '') <> '' AS transcribed,
+                   j.audio_path IS NOT NULL AS has_audio, j.scoring IS NOT NULL AS has_score,
+                   {_HAS_CHECK_SQL["factcheck"]} AS has_factcheck,
+                   {_HAS_CHECK_SQL["semantic"]} AS has_semantic,
+                   EXISTS (SELECT 1 FROM crm_results c WHERE c.client_id = j.client_id
+                                                         AND c.job_id = j.id) AS has_crm,
+                   EXISTS (SELECT 1 FROM call_summaries u WHERE u.client_id = j.client_id
+                                                            AND u.job_ids = ARRAY[j.id]) AS has_summary,
+                   EXISTS (SELECT 1 FROM bulk_items b WHERE b.client_id = j.client_id
+                              AND b.job_id = j.id AND b.checks -> 'factcheck' ->> 'error' = $3)
+                       AS nothing_to_check
+              FROM audio_jobs j WHERE j.id = $1 AND j.client_id = $2::uuid""",
+        job_id, client_id, bulk.NOTHING_TO_CHECK)
+    if job is None:
+        return None
+    if not job["transcribed"]:
+        return {"transcribe": True, "run": list(checks)} if job["has_audio"] else None
+    run = [c for c in checks if not job[f"has_{c}"]
+           and not (c == "factcheck" and job["nothing_to_check"])]
+    # The score reads the fact-check and the tone check: a new one of either makes it stale.
+    if "score" in checks and "score" not in run and any(c in run for c in MEASURED):
+        run.append("score")
+    return {"transcribe": False, "run": run}
+
+
 async def _intake_run(conn, client_id: str, day: date, mode: str, checks: list[str],
                       actor: str | None):
     """The workspace's intake run of arrival day `day`: created by the first file, re-opened when
@@ -279,14 +360,20 @@ async def _intake_run(conn, client_id: str, day: date, mode: str, checks: list[s
 
 async def add_audio(principal: Principal, *, external_ref: str | None, filename: str | None,
                     content_type: str | None, data: bytes, meta: str | None,
-                    actor: str | None) -> tuple[int, dict]:
+                    actor: str | None, backfill_day: str | None = None) -> tuple[int, dict]:
     """One picked call's audio → (HTTP status, body).
 
     201 queued · 200 already (this call's audio arrived before — re-sending is safe) · 200
     over_limit (the widget's maximum calls a day is reached: the call is recorded, not analysed,
     and not asked for again). Units are paid as a bulk file pays them (one for the upload, one
     per check); a plan limit (429) leaves nothing behind, so the call is listed as missing and
-    the sender tries again the next night."""
+    the sender tries again the next night.
+
+    With `backfill_day` (the calls' own day, sent again on a person's request) the file belongs to
+    that day's run and maximum, and a call that arrived before is not simply "already": what
+    failed, was refused by the maximum, or is ticked now and missing is run again from the stored
+    recording (201, `again: true`), one unit per check, plus one when it must be transcribed
+    again. The new file is dropped then."""
     client_id = str(principal.client_id)
     ref = (external_ref or "").strip()[:call_meta.MAX_REF]
     if not ref:
@@ -307,6 +394,8 @@ async def add_audio(principal: Principal, *, external_ref: str | None, filename:
         raise _from_bulk(exc) from exc
     filename = (filename or "audio").strip()[:255] or "audio"
     day = today()
+    refill = _parse_day(backfill_day) if (backfill_day or "").strip() else None
+    redo = None                            # a call of before, analysed again: {transcribe, run}
     async with pool().acquire() as conn:
         async with conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", f"intake:{client_id}")
@@ -316,20 +405,39 @@ async def add_audio(principal: Principal, *, external_ref: str | None, filename:
                        AND b.external_ref = $2 AND b.status = 'receiving'
                        AND b.created_at < now() - interval '{STALE_RECEIVING}'""", client_id, ref)
             prior = await conn.fetchrow(
-                f"""SELECT b.id, b.status, b.job_id FROM bulk_items b
+                f"""SELECT b.id, b.status, b.job_id, b.error FROM bulk_items b
                       JOIN bulk_runs r ON r.id = b.run_id AND r.origin = '{ORIGIN}'
                      WHERE b.client_id = $1 AND b.external_ref = $2
                      ORDER BY b.created_at DESC LIMIT 1""", client_id, ref)
-            if prior is not None:
+            if refill and prior is not None and (
+                    prior["status"] == "over_limit"
+                    or (prior["status"] in ("done", "error")
+                        and prior["error"] != bulk.NOTHING_SAID)):
+                redo = await _redo_checks(conn, client_id, prior["job_id"], checks)
+                again = redo is None or bool(redo["run"])
+            else:
+                again = False
+            if prior is not None and not again:
                 return 200, {"status": "already", "item_id": str(prior["id"]),
                              "item_status": prior["status"],
                              "job_id": str(prior["job_id"]) if prior["job_id"] else None}
-            run = await _intake_run(conn, client_id, day, mode, checks, actor)
-            used = await conn.fetchval(
-                f"""SELECT count(*) FROM bulk_items i JOIN bulk_runs r ON r.id = i.run_id
-                     WHERE r.client_id = $1 AND r.origin = '{ORIGIN}' AND r.intake_day = $2
-                       AND i.status <> 'over_limit'""", client_id, day)
+            if refill:
+                run = await _backfill_run(conn, client_id, refill, mode, checks, actor)
+                used = await conn.fetchval(
+                    f"""SELECT count(*) FROM bulk_items i JOIN bulk_runs r ON r.id = i.run_id
+                         WHERE r.client_id = $1 AND r.origin = '{ORIGIN}' AND r.backfill_day = $2
+                           AND i.created_at >= $3 AND i.status <> 'over_limit'""",
+                    client_id, refill, _start_of(day))
+            else:
+                run = await _intake_run(conn, client_id, day, mode, checks, actor)
+                used = await conn.fetchval(
+                    f"""SELECT count(*) FROM bulk_items i JOIN bulk_runs r ON r.id = i.run_id
+                         WHERE r.client_id = $1 AND r.origin = '{ORIGIN}' AND r.intake_day = $2
+                           AND i.status <> 'over_limit'""", client_id, day)
             if used >= settings["daily_max"]:
+                if prior is not None:      # refused before, or its results of before stay
+                    return 200, {"status": "over_limit", "item_id": str(prior["id"]),
+                                 "daily_max": settings["daily_max"]}
                 item = await conn.fetchval(
                     """INSERT INTO bulk_items (run_id, client_id, filename, size_bytes, external_ref,
                                                status, error, finished_at)
@@ -343,23 +451,37 @@ async def add_audio(principal: Principal, *, external_ref: str | None, filename:
                                            status)
                    VALUES ($1, $2, $3, $4, $5, 'receiving') RETURNING id""",
                 run["id"], client_id, filename, len(data), ref)
+    to_run = redo["run"] if redo else list(run["checks"])
     try:
-        await limits.reserve(principal, "analyses", len(data))
-        for _ in run["checks"]:
+        if redo is None or redo["transcribe"]:
+            await limits.reserve(principal, "analyses", len(data))
+        for _ in to_run:
             await limits.reserve(principal, "analyses")
     except Exception:
         async with pool().acquire() as conn:
             await conn.execute("DELETE FROM bulk_items WHERE id = $1 AND client_id = $2",
                                item_id, client_id)
         raise
-    job_id = await analysis.create_job(
-        filename=filename, content_type=content_type, size_bytes=len(data), client_id=client_id,
-        principal_kind="tenant", anon_key=None, status=bulk.JOB_STATUS, batch_id=str(run["id"]),
-        external_ref=None, audio=data, user_id=None, source="audio", created_by=actor)
+    states = {}
+    if redo:
+        job_id = str(prior["job_id"])
+        states = {c: {"status": "skipped", "error": KEPT} for c in run["checks"] if c not in to_run}
+    else:
+        job_id = await analysis.create_job(
+            filename=filename, content_type=content_type, size_bytes=len(data),
+            client_id=client_id, principal_kind="tenant", anon_key=None, status=bulk.JOB_STATUS,
+            batch_id=str(run["id"]), external_ref=None, audio=data, user_id=None, source="audio",
+            created_by=actor)
     async with pool().acquire() as conn:
-        await bulk.apply_audio_days(conn, client_id, job_id)
-        await conn.execute("UPDATE bulk_items SET job_id = $2::uuid, status = 'queued' "
-                           "WHERE id = $1 AND client_id = $3", item_id, job_id, client_id)
+        if redo is None:
+            await bulk.apply_audio_days(conn, client_id, job_id)
+        elif redo["transcribe"]:
+            await conn.execute("UPDATE audio_jobs SET status = $3, error = NULL "
+                               "WHERE id = $1::uuid AND client_id = $2::uuid",
+                               job_id, client_id, bulk.JOB_STATUS)
+        await conn.execute("UPDATE bulk_items SET job_id = $2::uuid, status = 'queued', "
+                           "checks = $4::jsonb WHERE id = $1 AND client_id = $3",
+                           item_id, job_id, client_id, json.dumps(states))
         await conn.execute("UPDATE bulk_runs SET status = 'running', finished_at = NULL, "
                            "started_at = COALESCE(started_at, now()) "
                            "WHERE id = $1 AND client_id = $2", run["id"], client_id)
@@ -370,12 +492,16 @@ async def add_audio(principal: Principal, *, external_ref: str | None, filename:
         log.warning("intake: metadata not stored for job %s: %s", job_id, exc)
         meta_error = "metadata could not be stored; send it again with POST /v1/calls/meta"
     out = {"status": "queued", "item_id": str(item_id), "job_id": str(job_id)}
+    if redo:
+        out.update({"again": True, "checks": to_run})
     if meta_error:
         out["meta_error"] = meta_error
     return 201, out
 
 
 # ---- the Runs tab ------------------------------------------------------------------------------------
+_DAY_COUNTS = ("calls", "picked", "received", "over_limit", "analysed", "failed", "in_progress",
+               "check_errors", "missing")
 _RUNS = f"""
 WITH m AS (
     SELECT external_ref, picked, job_id,
@@ -406,16 +532,23 @@ SELECT m.day,
  GROUP BY 1
 """
 
+# Only a call's newest file counts: an error that a backfill has since put right is not listed.
 _ERRORS = f"""
-SELECT (COALESCE(m.call_started_at, m.created_at) AT TIME ZONE '{TZ_NAME}')::date AS day,
-       b.external_ref, m.operator_name, m.operator_id, b.status, b.error, b.checks
-  FROM bulk_items b
-  JOIN bulk_runs r ON r.id = b.run_id AND r.origin = '{ORIGIN}'
-  JOIN call_meta m ON m.client_id = b.client_id AND m.external_ref = b.external_ref
- WHERE b.client_id = $1 AND COALESCE(m.call_started_at, m.created_at) >= $2
-   AND (b.status = 'error' OR (b.status = 'done' AND jsonb_path_exists(
-            b.checks, '$.* ? (@.status == "error")')))
- ORDER BY b.created_at DESC LIMIT 200
+WITH it AS (
+    SELECT DISTINCT ON (b.external_ref) b.external_ref, b.status, b.error, b.checks, b.created_at,
+           m.operator_name, m.operator_id,
+           (COALESCE(m.call_started_at, m.created_at) AT TIME ZONE '{TZ_NAME}')::date AS day
+      FROM bulk_items b
+      JOIN bulk_runs r ON r.id = b.run_id AND r.origin = '{ORIGIN}'
+      JOIN call_meta m ON m.client_id = b.client_id AND m.external_ref = b.external_ref
+     WHERE b.client_id = $1 AND COALESCE(m.call_started_at, m.created_at) >= $2
+     ORDER BY b.external_ref, b.created_at DESC
+)
+SELECT day, external_ref, operator_name, operator_id, status, error, checks
+  FROM it
+ WHERE status = 'error' OR (status = 'done' AND jsonb_path_exists(
+           checks, '$.* ? (@.status == "error")'))
+ ORDER BY created_at DESC LIMIT 200
 """
 
 
@@ -450,9 +583,7 @@ async def runs(client_id: str, days: int = RUNS_DAYS) -> dict:
     while d >= since:
         c, k = counted.get(d), declared.get(d)
         if c or k:
-            row = {key: int((c or {}).get(key) or 0) for key in (
-                "calls", "picked", "received", "over_limit", "analysed", "failed", "in_progress",
-                "check_errors", "missing")}
+            row = {key: int((c or {}).get(key) or 0) for key in _DAY_COUNTS}
             row.update({"day": d.isoformat(),
                         "declared": None if k is None else {
                             "calls": k["calls"], "picked": k["picked"],
@@ -467,6 +598,7 @@ async def runs(client_id: str, days: int = RUNS_DAYS) -> dict:
 # The checks the rubric's measured rows read (scoring.SYSTEM_DIMENSIONS): the fact-check feeds
 # "Knowledge Base fact check", the tone check "Courtesy & empathy".
 MEASURED = ("factcheck", "semantic")
+KEPT = "Kept: the call already has it."
 
 _HAS_CHECK_SQL = {
     "factcheck": "j.kb_check IS NOT NULL",
@@ -546,7 +678,7 @@ async def start_rescore(client_id: str, start: str, end: str, actor: str) -> dic
             stopped = str(exc.detail)
             break
         # Checks the call already has are marked finished, so the worker runs only the rest.
-        states = {c: {"status": "skipped", "error": "Kept: the call already has it."}
+        states = {c: {"status": "skipped", "error": KEPT}
                   for c in fill if j[f"has_{c}"]}
         for c in fill:
             if c in states:

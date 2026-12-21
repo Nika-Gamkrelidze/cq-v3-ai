@@ -455,7 +455,7 @@ async def _transcribe(item_id: str, job: dict) -> bool:
     await analysis.mark_ready(job_id, transcript=transcript, language=stt.get("language_code"),
                               segments=segs, duration_s=duration_s)
     if not transcript.strip():
-        await _set_item(item_id, status="error", error="Nothing was said in this recording.",
+        await _set_item(item_id, status="error", error=NOTHING_SAID,
                         finished_at=True)
         return False
     return True
@@ -465,6 +465,10 @@ async def _fail_item(item_id: str, job_id: str | None, message: str) -> None:
     if job_id:
         await analysis.mark_error(job_id, message)
     await _set_item(item_id, status="error", error=message[:500], finished_at=True)
+
+
+NOTHING_SAID = "Nothing was said in this recording."
+NOTHING_TO_CHECK = "Nothing to check in this recording."
 
 
 def _finished(checks: dict, name: str) -> bool:
@@ -543,7 +547,7 @@ async def _run_factcheck(principal: Principal, job: dict) -> dict:
         job["transcript"], principal.client_id, cfg["anthropic_api_key"], cfg["llm_model"],
         segments=list(job.get("segments") or []))
     if result is None:
-        return {"status": "skipped", "error": "Nothing to check in this recording."}
+        return {"status": "skipped", "error": NOTHING_TO_CHECK}
     await _store(job, "kb_check", result)
     return {"status": "done"}
 

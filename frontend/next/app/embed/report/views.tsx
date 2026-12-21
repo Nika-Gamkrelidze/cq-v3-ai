@@ -5,7 +5,7 @@
 
 import { Fragment, useEffect, useState } from 'react';
 import {
-  absolute, get, type CallDetail, type CallRow, type Calls, type GroupRow, type Groups,
+  absolute, get, type CallDetail, type CallRow, type Calls, type CrmForm, type GroupRow, type Groups,
   type Params, type Summary,
 } from './api';
 import { when } from '@/lib/reportTime';
@@ -366,6 +366,32 @@ function show(value: unknown): string {
   return String(value);
 }
 
+/** One filled CRM form: every field of the form that applies to the call, filled or not. */
+function CrmCard({ form, t }: { form: CrmForm; t: T }) {
+  const text = (v: string | boolean) => (typeof v === 'boolean' ? t(v ? 'crm.yes' : 'crm.no') : v);
+  return (
+    <div className="card">
+      <div className={s.dimTop}>
+        <h3 style={{ marginTop: 0 }}>{t('crm.tab')}{form.form ? `: ${form.form}` : ''}</h3>
+        <span className={`pill ${form.status === 'approved' ? 'done' : 'pending'}`}>{t('crm.res.status.' + form.status)}</span>
+      </div>
+      <dl className={`${s.kv} ${s.crm}`}>
+        {form.fields.map(f => (
+          <Fragment key={f.key}>
+            <dt>{f.label}</dt>
+            <dd>
+              {f.value !== null ? text(f.value)
+                : <span className={f.missing ? s.warn : s.muted}>{t(f.external ? 'crm.res.external' : 'crm.res.notsaid')}</span>}
+              {f.edited ? <span className={s.muted}> ({t('crm.res.edited')})</span> : null}
+              {f.quote ? <div className={s.quote}><q>{f.quote}</q></div> : null}
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 export function CallView({ id, t, weak, onBack }: { id: string; t: T; weak: number; onBack: () => void }) {
   const [c, setC] = useState<CallDetail | null>(null);
   const [err, setErr] = useState('');
@@ -424,6 +450,29 @@ export function CallView({ id, t, weak, onBack }: { id: string; t: T; weak: numb
               {!c.scorecard?.dimensions?.length ? <div className={s.muted}>—</div> : null}
             </div>
           </div>
+          {c.failed_checks?.length ? (
+            <div className={`card ${s.failed}`}>
+              {c.failed_checks.map(f => (
+                <div key={f.check}>
+                  {t('rep.d.check_failed', { check: t('rep.check.' + f.check) })}{f.error ? ` ${f.error}` : ''}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {c.summary ? (
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>{t('rep.check.summary')}</h3>
+              {c.summary.text ? <p className={s.dimWhy}>{c.summary.text}</p> : null}
+              {([['res.keypoints', c.summary.key_points], ['res.actions', c.summary.action_items]] as const)
+                .map(([key, items]) => (items.length ? (
+                  <div key={key} className={s.dimWhy}>
+                    <b>{t(key)}</b>
+                    <ul className={s.points}>{items.map((x, i) => <li key={i}>{x}</li>)}</ul>
+                  </div>
+                ) : null))}
+            </div>
+          ) : null}
+          {(c.crm || []).map((form, i) => <CrmCard key={i} form={form} t={t} />)}
           {c.tone?.speakers?.length ? (
             <div className="card">
               <h3 style={{ marginTop: 0 }}>{t('rep.d.tone')}</h3>

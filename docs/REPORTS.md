@@ -86,7 +86,40 @@ widget (§5), and keeps the audio for the widget's number of days (at most 90).
 
 Each file pays its plan units like a bulk file: one for the upload, one per check.
 
-### 1.3 Metadata with a bulk file
+### 1.3 Sending past days again (a backfill)
+
+When nights were missed, or a day went out with the wrong setting, a person at the tenant's system
+picks past days and sends them again, now or with the next nightly run. It is the same nightly work
+for each chosen day (§1 steps 2 to 4, with the sender's current rule), with one more form field on
+every audio request:
+
+`backfill_day` = the calls' own day, `YYYY-MM-DD` (not in the future).
+
+* Each such day gets a run and a **maximum of its own**, so seven days sent in one night do not
+  share one day's maximum and do not use up the maximum of the night's own day. Days may be sent in
+  parallel, also beside the nightly run.
+* The checks and the mode are the widget's settings at that moment.
+* A call that arrived before is not simply `already`: what failed, was refused by the maximum, or
+  is ticked in Settings now and missing, runs again from the stored recording. The answer is then
+  `201 {"status": "queued", "again": true, "checks": ["crm"], ...}`, it costs one unit per check
+  (one more when the call must be transcribed again), and the file just sent is dropped. A call with
+  nothing missing still answers `already` and costs nothing.
+
+**`GET /v1/calls/days?days=31`** (1 to 60) is the list to choose from, newest first, every date
+from yesterday back:
+
+```json
+{"days": [{"day": "2026-12-20", "complete": true, "calls": 1010, "picked": 0, "received": 0,
+           "analysed": 0, "failed": 0, "check_errors": 0, "in_progress": 0, "over_limit": 0,
+           "missing": 0}]}
+```
+
+`complete` = step 3 was done for the day. `failed` = not transcribed; `check_errors` = analysed, but
+at least one check failed; `missing` = picked, no audio. `missing` (§1 step 1) never lists a day that
+was marked complete, however few calls were picked, so a day sent with a wrong setting has to be
+sent again by a person.
+
+### 1.4 Metadata with a bulk file
 
 `POST /v1/bulk/{run_id}/files` (`docs/BULK_ANALYSIS.md`) also takes a form field **`meta`** as in
 §1.2. That is the older, run-by-run way: the caller chooses the checks per run. The nightly sender
@@ -153,7 +186,10 @@ Every call sent with §1.1 appears in the widget. One that was not analysed show
 * **Trend**: analysed calls and the average score per day.
 * **Calls**: the analysed calls, or every call with its state (§3), with filters (dates, operator,
   queue, direction, a field, weak only); opening an analysed one shows its metadata, transcript,
-  scorecard, tone and audio (audio is kept at most 90 days; the call stays in the report after).
+  scorecard, tone, summary, fact-check, the filled **CRM form** and audio (audio is kept at most
+  90 days; the call stays in the report after). The CRM form shows the reviewer's values where
+  somebody corrected it in CQ's workspace, else the AI's, with the words of the call they come from.
+  A check that failed for the call is named there with the reason.
   Send the audio as the PBX recorded it: a format browsers cannot play (raw GSM `.gsm`, a GSM or
   mu-law WAV, AMR) is played from an MP3 copy CQ makes on the first play.
 * **CSV** download of every table.
@@ -162,7 +198,7 @@ Dates are the calls' own start times in Tbilisi time.
 
 ## 5. The widget's own tabs (settings live here)
 
-* **Runs** — per call day (last 14 days): calls and picked as the sender declared them, audio
+* **Runs** — per call day (last 31 days): calls and picked as the sender declared them, audio
   received, analysed, in progress, failed, over the maximum, audio missing; the day's errors.
 * **Settings** — the checks (tone from the words, score, fact-check, summary, CRM form), the mode
   (**Economy**: the AI work at the provider's batch price, results within 24 h; **Now**: full price,

@@ -54,7 +54,7 @@ def ws(api):
     yield data
     for t in ("a", "b"):
         cid = uuid.UUID(data[t]["client_id"])
-        for table in ("call_meta", "bulk_runs", "audio_jobs", "scoring_configs"):
+        for table in ("call_meta", "bulk_runs", "call_summaries", "audio_jobs", "scoring_configs"):
             sql(lambda c, tb=table: c.execute(f"DELETE FROM {tb} WHERE client_id = $1", cid))
         sql(lambda c: c.execute("DELETE FROM clients WHERE id = $1", cid))
 
@@ -303,3 +303,273 @@ def test_a_rescore_first_runs_the_measured_checks_a_call_is_missing(api, ws):
     assert set(by_job) == {jobs_b[0], jobs_b[1]}
     assert [c for c in bulk.FIRST if c in run_checks and not bulk._finished(by_job[jobs_b[1]], c)]         == ["factcheck"]
     assert "limit" in by_job[jobs_b[1]]["semantic"]["error"]
+
+
+# ---- days sent again on a person's request (2026-12-21) ----------------------------------------------
+def _set(sql_text, *args):
+    return sql(lambda c: c.execute(sql_text, *args))
+
+
+def _again(api, key, ref, day, body=b"ID3-sent-again"):
+    r = api.post("/v1/calls/audio", headers=key, data={"external_ref": ref, "backfill_day": day},
+                 files={"file": (f"{ref}.mp3", body, "audio/mpeg")})
+    return r.status_code, r.json()
+
+
+def _meta(api, key, day, refs, picked=True):
+    calls = [{"external_ref": x, "operator_id": "7", "picked": picked,
+              "call_started_at": f"{day}T10:{i:02d}:00+04:00", "duration_s": 60}
+             for i, x in enumerate(refs)]
+    r = api.post("/v1/calls/meta", headers=key, json={"calls": calls})
+    assert r.status_code == 200 and r.json()["stored"] == len(refs), r.text
+
+
+def test_a_backfilled_day_has_its_own_run_and_maximum(api, ws, media_tmp):
+    """GPI missed 14 to 20 December and wants them sent now. Seven days in one night must not
+    share one day's maximum, nor use up the maximum of the night's own day."""
+    a = ws["a"]
+    today = datetime.now(TBILISI).date()
+    d1, d2 = [(today - timedelta(days=n)).isoformat() for n in (3, 4)]
+    editor, _ = _link(api, a["key"], user="Nika", can_edit=True)
+    assert api.put("/reports/settings", headers=editor,
+                   json={"daily_max": 2, "checks": ["semantic", "crm"], "mode": "now"}).status_code == 200
+    for d, name in ((d1, "p"), (d2, "q")):
+        _meta(api, a["key"], d, [f"{name}{i}" for i in range(3)])
+    got = [_again(api, a["key"], f"p{i}", d1) for i in range(3)]
+    assert [(s, b["status"]) for s, b in got] == [(201, "queued"), (201, "queued"), (200, "over_limit")]
+    assert [_again(api, a["key"], f"q{i}", d2)[1]["status"] for i in range(3)] == \
+        ["queued", "queued", "over_limit"]
+    # The night's own calls still have their whole maximum, and an ordinary re-send is "already".
+    y = (today - timedelta(days=1)).isoformat()
+    _meta(api, a["key"], y, ["y0", "y1", "y2"])
+    assert [_audio(api, a["key"], f"y{i}").json()["status"] for i in range(3)] == \
+        ["queued", "queued", "over_limit"]
+    assert _audio(api, a["key"], "p2").json()["status"] == "already"
+    runs = sql(lambda c: c.fetch(
+        "SELECT r.intake_day, r.backfill_day, r.mode, r.checks, r.status, "
+        "count(*) FILTER (WHERE i.status = 'queued') AS queued FROM bulk_runs r "
+        "JOIN bulk_items i ON i.run_id = r.id WHERE r.client_id = $1 GROUP BY r.id "
+        "ORDER BY r.backfill_day NULLS LAST", uuid.UUID(a["client_id"])))
+    assert [(str(r["backfill_day"]), str(r["intake_day"]), r["queued"]) for r in runs] == \
+        [(d2, "None", 2), (d1, "None", 2), ("None", str(today), 2)]
+    assert all(r["mode"] == "now" and list(r["checks"]) == ["semantic", "crm"]
+               and r["status"] == "running" for r in runs)
+
+    # Sent again tomorrow, or after the maximum was raised: what was refused goes in.
+    assert _again(api, a["key"], "p2", d1)[1]["status"] == "over_limit"
+    assert sql(lambda c: c.fetchval("SELECT count(*) FROM bulk_items WHERE client_id = $1 AND "
+                                    "external_ref = 'p2'", uuid.UUID(a["client_id"]))) == 1
+    assert api.put("/reports/settings", headers=editor, json={"daily_max": 50}).status_code == 200
+    assert _again(api, a["key"], "p2", d1)[1]["status"] == "queued"
+    assert _again(api, a["key"], "p2", d1)[1]["status"] == "already"      # it is on its way
+
+    for bad in ("tomorrow", (today + timedelta(days=1)).isoformat()):
+        assert _again(api, a["key"], "p0", bad)[0] == 400
+    assert _again(api, ws["b"]["key"], "p0", d1)[1]["status"] == "queued"   # its own call, its own run
+
+
+def test_a_backfill_runs_again_only_what_failed_or_is_missing(api, ws, media_tmp):
+    """GPI, 10 to 14 December: the calls arrived and were transcribed, but the text model's account
+    was empty, so every check failed; from the 20th the transcription failed too. Sending those
+    days again must analyse them, and must not pay twice for what is already there."""
+    a = ws["a"]
+    cid = uuid.UUID(a["client_id"])
+    day = (datetime.now(TBILISI).date() - timedelta(days=5)).isoformat()
+    refs = ["ok", "checks", "stt", "silent", "gone", "crmonly", "busy"]
+    editor, _ = _link(api, a["key"], user="Nika", can_edit=True)
+    assert api.put("/reports/settings", headers=editor,
+                   json={"checks": ["semantic", "summary", "crm", "score"]}).status_code == 200
+    _meta(api, a["key"], day, refs)
+    jobs = {}
+    for ref in refs:
+        r = _audio(api, a["key"], ref)
+        assert r.status_code == 201, r.text
+        jobs[ref] = uuid.UUID(r.json()["job_id"])
+    words = json.dumps({"speakers": [{"role": "agent", "text": {"politeness": 90, "overall": "polite"}}]})
+    card = json.dumps({"weighted_total": 80, "dimensions": []})
+    failed = {"status": "error", "error": "Your credit balance is too low"}
+    all_failed = json.dumps({c: failed for c in ("semantic", "summary", "crm", "score")})
+
+    def item(ref, status, checks="{}", error=None):
+        _set("UPDATE bulk_items SET status = $3, checks = $4::jsonb, error = $5, "
+             "created_at = now() - interval '1 day' WHERE client_id = $1 AND external_ref = $2",
+             cid, ref, status, checks, error)
+
+    def job(ref, status="ready", transcript="Agent: hello.", semantic=None, scoring=None, error=None):
+        _set("UPDATE audio_jobs SET status = $2, transcript = $3, semantic = $4::jsonb, "
+             "scoring = $5::jsonb, error = $6 WHERE id = $1",
+             jobs[ref], status, transcript, semantic, scoring, error)
+
+    async def _crm(conn, ref):
+        await conn.execute("INSERT INTO crm_results (client_id, job_id, form_key, form_version, result) "
+                           "VALUES ($1, $2, 'f', 1, '{\"fields\": []}'::jsonb)", cid, jobs[ref])
+
+    async def _sum(conn, ref):
+        await conn.execute("INSERT INTO call_summaries (principal_type, client_id, job_ids, summary) "
+                           "VALUES ('tenant', $1, ARRAY[$2::uuid], '{\"short_summary\": \"s\"}'::jsonb)",
+                           cid, jobs[ref])
+    # ok: everything is there. checks: transcribed, every check failed. stt: not transcribed.
+    # silent: nobody spoke. gone: not transcribed, and its audio is no longer stored.
+    # crmonly: analysed before the CRM form was ticked. busy: still being worked on.
+    job("ok", semantic=words, scoring=card); sql(lambda c: _crm(c, "ok")); sql(lambda c: _sum(c, "ok"))
+    item("ok", "done")
+    job("checks"); item("checks", "done", all_failed)
+    job("stt", "error", None, error="Transcription failed: credits"); item("stt", "error", error="Transcription failed: credits")
+    job("silent", "ready", ""); item("silent", "error", error=bulk.NOTHING_SAID)
+    job("gone", "error", None); item("gone", "error", error="Transcription failed: credits")
+    _set("UPDATE audio_jobs SET audio_path = NULL WHERE id = $1", jobs["gone"])
+    job("crmonly", semantic=words, scoring=card); sql(lambda c: _sum(c, "crmonly")); item("crmonly", "done")
+    errors = api.get("/reports/runs", headers=editor).json()["days"][0]["errors"]
+    assert {e["external_ref"] for e in errors} == {"checks", "stt", "silent", "gone"}
+
+    counter = lambda: sql(lambda c: c.fetchval(
+        "SELECT COALESCE(sum(n), 0) FROM usage_counters WHERE scope_key = $1", f"tenant:{cid}"))
+    spent, start = {}, counter()
+    out = {}
+    for ref in refs:
+        out[ref] = _again(api, a["key"], ref, day)
+        now = counter()
+        spent[ref], start = now - start, now
+    assert {k: v[1]["status"] for k, v in out.items()} == {
+        "ok": "already", "checks": "queued", "stt": "queued", "silent": "already",
+        "gone": "queued", "crmonly": "queued", "busy": "already"}
+    assert out["checks"][1]["again"] and out["checks"][1]["checks"] == ["semantic", "summary", "crm", "score"]
+    assert out["crmonly"][1]["checks"] == ["crm"] and out["stt"][1]["again"] is True
+    assert "again" not in out["gone"][1]
+    # The stored recording is used again, so History has no second row; only the lost one is new.
+    assert {r: out[r][1]["job_id"] == str(jobs[r]) for r in ("checks", "stt", "crmonly", "gone")} == \
+        {"checks": True, "stt": True, "crmonly": True, "gone": False}
+    # Paid: a unit per check that runs, one more where the call is transcribed.
+    assert spent == {"ok": 0, "checks": 4, "stt": 5, "silent": 0, "gone": 5, "crmonly": 1, "busy": 0}
+    stt = sql(lambda c: c.fetchrow("SELECT status, error FROM audio_jobs WHERE id = $1", jobs["stt"]))
+    assert (stt["status"], stt["error"]) == (bulk.JOB_STATUS, None)
+
+    # What the worker will run is exactly what was paid for.
+    async def _todo(conn, ref):
+        r = await conn.fetchrow(
+            "SELECT i.status, i.checks, r.checks AS run_checks FROM bulk_items i JOIN bulk_runs r "
+            "ON r.id = i.run_id WHERE i.client_id = $1 AND i.external_ref = $2 "
+            "ORDER BY i.created_at DESC LIMIT 1", cid, ref)
+        done = bulk._checks_of(r["checks"])
+        return r["status"], [c for c in r["run_checks"] if not bulk._finished(done, c)]
+    assert sql(lambda c: _todo(c, "crmonly")) == ("queued", ["crm"])
+    assert sql(lambda c: _todo(c, "checks")) == ("queued", ["semantic", "summary", "crm", "score"])
+
+    # The errors of before are gone from the Runs tab: the calls are being analysed again.
+    row = api.get("/reports/runs", headers=editor).json()["days"][0]
+    assert (row["received"], row["in_progress"], row["analysed"], row["failed"], row["check_errors"]) == \
+        (7, 5, 1, 1, 0)
+    assert [e["external_ref"] for e in row["errors"]] == ["silent"]
+
+
+def test_a_new_tone_or_fact_check_scores_the_call_again(api, ws, media_tmp):
+    a = ws["a"]
+    cid = uuid.UUID(a["client_id"])
+    day = (datetime.now(TBILISI).date() - timedelta(days=2)).isoformat()
+    editor, _ = _link(api, a["key"], can_edit=True)
+    assert api.put("/reports/settings", headers=editor,
+                   json={"checks": ["semantic", "score"]}).status_code == 200
+    _meta(api, a["key"], day, ["s1"])
+    job = uuid.UUID(_audio(api, a["key"], "s1").json()["job_id"])
+    _set("UPDATE audio_jobs SET transcript = 'x', scoring = '{\"weighted_total\": 5}'::jsonb WHERE id = $1", job)
+    _set("UPDATE bulk_items SET status = 'done' WHERE client_id = $1", cid)
+    assert _again(api, a["key"], "s1", day)[1]["checks"] == ["semantic", "score"]
+
+
+def test_the_list_of_days_a_person_chooses_from(api, ws, media_tmp):
+    a = ws["a"]
+    today = datetime.now(TBILISI).date()
+    d = [(today - timedelta(days=n)).isoformat() for n in range(5)]
+    _meta(api, a["key"], d[2], ["l1", "l2"])
+    api.put(f"/v1/calls/days/{d[2]}", headers=a["key"], json={"calls": 900, "picked": 2})
+    _audio(api, a["key"], "l1")
+    _set("UPDATE bulk_items SET status = 'error' WHERE client_id = $1", uuid.UUID(a["client_id"]))
+    api.put(f"/v1/calls/days/{d[4]}", headers=a["key"], json={"calls": 0, "picked": 0})
+    r = api.get("/v1/calls/days", headers=a["key"], params={"days": 4})
+    assert r.status_code == 200, r.text
+    rows = r.json()["days"]
+    assert [x["day"] for x in rows] == d[1:] and [x["complete"] for x in rows] == [False, True, False, True]
+    assert rows[1] == {"day": d[2], "complete": True, "calls": 900, "picked": 2, "received": 1,
+                       "over_limit": 0, "analysed": 0, "failed": 1, "in_progress": 0,
+                       "check_errors": 0, "missing": 1}
+    assert len(api.get("/v1/calls/days", headers=a["key"]).json()["days"]) == 31
+    assert api.get("/v1/calls/days", headers=a["key"], params={"days": 61}).status_code == 422
+    assert api.get("/v1/calls/days").status_code in (401, 403)
+    assert not any(x["complete"] for x in api.get("/v1/calls/days", headers=ws["b"]["key"]).json()["days"])
+
+
+# ---- the call page shows what every ticked check produced (2026-12-21) ------------------------------
+def test_the_call_page_shows_the_crm_form_the_summary_and_why_a_check_failed(api, ws, media_tmp):
+    """The CRM form was ticked in Settings, filled and paid for, and shown nowhere in the report."""
+    a, b = ws["a"], ws["b"]
+    cid = uuid.UUID(a["client_id"])
+    day = (datetime.now(TBILISI).date() - timedelta(days=1)).isoformat()
+    editor, _ = _link(api, a["key"], can_edit=True)
+    assert api.put("/reports/settings", headers=editor,
+                   json={"checks": ["semantic", "summary", "crm"]}).status_code == 200
+    _meta(api, a["key"], day, ["c1"])
+    job = uuid.UUID(_audio(api, a["key"], "c1").json()["job_id"])
+
+    def field(key, kind="text", value=None, **more):
+        return {"key": key, "label": key.title(), "type": kind, "source": "ai", "required": False,
+                "status": "filled" if value not in (None, "") else "empty", "value": value,
+                "evidence": [], "options": None, "unit": "", **more}
+    options = [{"key": "claim", "label": "Claim", "parent": None},
+               {"key": "late", "label": "Late", "parent": "claim"},
+               {"key": "other", "label": "Other", "parent": None}]
+    result = {"form_key": "main", "form_version": 1, "form_name": "Insurance", "fields": [
+        field("reason", "choice", "late", options=options, evidence=[{"quote": "still waiting"}]),
+        field("amount", "money", 120, unit="GEL"), field("urgent", "boolean", False),
+        field("email", "email", required=True), field("policy", source="external", status="external"),
+        field("clinic", status="not_applicable")]}
+
+    async def _store(conn):
+        await conn.execute(
+            "INSERT INTO crm_results (client_id, job_id, form_key, form_version, form_name, result, "
+            "created_at) VALUES ($1, $2, 'main', 1, 'Old', '{\"fields\": []}'::jsonb, now() - interval '1 hour')",
+            cid, job)
+        await conn.execute(
+            "INSERT INTO crm_results (client_id, job_id, form_key, form_version, form_name, result, final, "
+            "status) VALUES ($1, $2, 'main', 1, 'Insurance', $3::jsonb, $4::jsonb, 'approved')",
+            cid, job, json.dumps(result), json.dumps({"reason": "other", "amount": 120}))
+        await conn.execute(
+            "INSERT INTO call_summaries (principal_type, client_id, job_ids, summary) VALUES "
+            "('tenant', $1, ARRAY[$2::uuid], $3::jsonb)", cid, job,
+            json.dumps({"short_summary": "A late claim.", "key_points": ["Waiting"], "action_items": []}))
+        await conn.execute("UPDATE audio_jobs SET transcript = 'x', status = 'ready' WHERE id = $1", job)
+        await conn.execute(
+            "UPDATE bulk_items SET status = 'done', checks = $2::jsonb WHERE client_id = $1", cid,
+            json.dumps({"semantic": {"status": "error", "error": "Credit balance is too low"},
+                        "crm": {"status": "done"}, "summary": {"status": "done"}}))
+    # No score, tone or fact-check: the filled form alone makes it an analysed call one can open.
+    sql(_store)
+    rows = api.get("/reports/calls", headers=editor, params={"scope": "all"}).json()["rows"]
+    assert [(r["external_ref"], r["status"], r["id"]) for r in rows] == [("c1", "analysed", str(job))]
+    c = api.get(f"/reports/calls/{job}", headers=editor).json()
+    assert c["summary"] == {"text": "A late claim.", "key_points": ["Waiting"], "action_items": []}
+    assert c["failed_checks"] == [{"check": "semantic", "error": "Credit balance is too low"}]
+    assert len(c["crm"]) == 1
+    form = c["crm"][0]
+    assert (form["form"], form["status"]) == ("Insurance", "approved")
+    by_key = {f["key"]: f for f in form["fields"]}
+    assert list(by_key) == ["reason", "amount", "urgent", "email", "policy"]   # not "clinic"
+    # The reviewer's value wins and the model's quote does not stand beside it.
+    assert (by_key["reason"]["value"], by_key["reason"]["edited"], by_key["reason"]["quote"]) == \
+        ("Other", True, None)
+    assert by_key["amount"]["value"] == "120 GEL" and by_key["amount"]["edited"] is False
+    assert by_key["urgent"]["value"] is False
+    assert by_key["email"]["value"] is None and by_key["email"]["missing"] is True
+    assert by_key["policy"]["external"] is True and by_key["policy"]["missing"] is False
+    # Before the review: the model's own value, as the whole path, with what was said.
+    _set("UPDATE crm_results SET final = NULL, status = 'draft' WHERE client_id = $1", cid)
+    first = api.get(f"/reports/calls/{job}", headers=editor).json()["crm"][0]["fields"][0]
+    assert first["value"].endswith("Late") and "Claim" in first["value"] and first["quote"] == "still waiting"
+    other, _ = _link(api, b["key"])
+    assert api.get(f"/reports/calls/{job}", headers=other).status_code == 404
+
+
+def test_a_later_success_clears_a_failed_check_from_the_call_page():
+    from app.services import reports
+    bad, ok = {"status": "error", "error": "x"}, {"status": "done"}
+    assert reports._failed_checks([{"checks": {"crm": bad, "score": bad}},
+                                   {"checks": json.dumps({"crm": ok})}]) == [{"check": "score", "error": "x"}]

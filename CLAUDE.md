@@ -552,6 +552,12 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   replacing the global Storage deadline (`retention_days`) that every other recording gets.
   Do not undo: a FULL JOIN needs plain equality (`COALESCE(k, chr(1))`), `IS NOT DISTINCT FROM`
   is refused by Postgres there.
+  **Past days sent again** (2026-12-21): `POST /v1/calls/audio` takes `backfill_day`; that day gets
+  a run (`bulk_runs.backfill_day`, `intake_day` NULL) and a daily maximum of its own, and a call
+  that arrived before runs again only for the checks that failed or are missing
+  (`intake._redo_checks`), from its stored recording. `GET /v1/calls/days` lists the days. The
+  call page shows the CRM form, the summary and the reason of a failed check: until then both
+  were filled, paid for and shown nowhere in the report.
   **Redesign, same day — the widget holds every analysis setting** (`services/intake.py`,
   `app/embed/report/manage.tsx`; owner: "everything through the embedded widget, only audios and
   metadata are saved on IRAO's side"). The tenant keeps ONE setting (calls a day it picks: every
@@ -1473,6 +1479,11 @@ takes the `llm_usage` row type). Only the api runs migrations — `cq-worker`
   call* and in *Sentiment*, a workspace's text key in two places, the public page treating a
   signed-in operator as a visitor on Transcribe and Sentiment); the guides' screenshots show
   the old navigation.
+- **2026-12-21 — days sent again, and the CRM form in the report.** GPI's nightly sender made no
+  request from 14 to 21 December; the owner asked for a way to send chosen past days, now or with
+  the next nightly run, and for the missing CRM form. Built as §3 describes; the days are chosen in
+  the tenant's own settings page. **Not done:** IRAO's project has no such page yet; why GPI's
+  sender stopped is still being looked for on their server.
 - **Deployed to the server:** the full app — audio analysis, TTS, KB + KB-admin console, fact-check,
   rubric scoring, the whole Next.js frontend — **including the QA fixes below** (pushed + deployed), plus the
   **registered auto-deploy webhook**. `origin/main` and the server are in sync.

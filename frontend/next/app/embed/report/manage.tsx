@@ -27,7 +27,7 @@ export function RunsView({ t, reload }: { t: T; reload: number }) {
   useEffect(() => {
     let live = true;
     setErr('');
-    get<Runs>('/reports/runs', { days: 14 })
+    get<Runs>('/reports/runs', { days: 31 })
       .then(r => { if (live) setData(r); })
       .catch(e => { if (live) setErr(errorText(e, t)); });
     return () => { live = false; };

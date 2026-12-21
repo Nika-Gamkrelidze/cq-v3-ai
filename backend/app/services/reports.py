@@ -4,9 +4,9 @@ Two sets of calls, both scoped by `client_id` in every query:
 
 * **calls** — the tenant's metadata (`call_meta`): every call it told us about, analysed or not.
   This is the "of N calls" denominator.
-* **analysed** — this workspace's recordings with an analysis result (score, tone or fact-check),
-  each joined to its metadata when it has some. A recording analysed by hand in the workbench is
-  included too; it has no operator ("—").
+* **analysed** — this workspace's recordings with an analysis result (score, tone, fact-check, a
+  summary of that one call, or a filled CRM form), each joined to its metadata when it has some. A
+  recording analysed by hand in the workbench is included too; it has no operator ("—").
 
 A call's date is its own start time (`call_started_at`, else the upload time) in Tbilisi time. A
 "weak call" scores below the line the tenant's link set. "Rude" counts calls whose agent tone was
@@ -21,6 +21,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from ..db import pool
+from . import crm_extract, crm_store
 
 TZ_NAME = "Asia/Tbilisi"
 TZ = ZoneInfo(TZ_NAME)
@@ -144,7 +145,11 @@ a AS (
                                            THEN j.semantic -> 'speakers' ELSE '[]'::jsonb END) s
       ) sp ON true
      WHERE j.client_id = {c}::uuid
-       AND (j.scoring IS NOT NULL OR j.semantic IS NOT NULL OR j.kb_check IS NOT NULL)
+       AND (j.scoring IS NOT NULL OR j.semantic IS NOT NULL OR j.kb_check IS NOT NULL
+            OR j.id IN (SELECT cr.job_id FROM crm_results cr
+                         WHERE cr.client_id = {c}::uuid AND cr.job_id IS NOT NULL)
+            OR j.id IN (SELECT cs.job_ids[1] FROM call_summaries cs
+                         WHERE cs.client_id = {c}::uuid AND cardinality(cs.job_ids) = 1))
        AND COALESCE(m.call_started_at, j.created_at) >= {s}
        AND COALESCE(m.call_started_at, j.created_at) < {e}
 )"""
@@ -478,6 +483,60 @@ def _factcheck(kb_check) -> dict | None:
                        for c in claims[:50]]}
 
 
+def _texts(value) -> list[str]:
+    return [str(v) for v in value if str(v or "").strip()] if isinstance(value, list) else []
+
+
+def _summary(summary) -> dict | None:
+    s = _json(summary)
+    if not isinstance(s, dict):
+        return None
+    out = {"text": str(s.get("short_summary") or "").strip(),
+           "key_points": _texts(s.get("key_points")), "action_items": _texts(s.get("action_items"))}
+    return out if any(out.values()) else None
+
+
+def _crm_form(row: dict) -> dict | None:
+    """One filled CRM form as the call page shows it: the reviewer's value where there is one
+    (`crm_results.final`), else the model's. Fields whose condition does not hold for this call
+    are left out. A yes/no value is a boolean for the page to word; everything else is text."""
+    result = row.get("result")
+    if not isinstance(result, dict):
+        return None
+    final = row.get("final") if isinstance(row.get("final"), dict) else {}
+    fields = []
+    for item in result.get("fields") or []:
+        if not isinstance(item, dict) or not item.get("key") or item.get("status") == "not_applicable":
+            continue
+        value = final.get(item["key"], item.get("value"))
+        edited = item["key"] in final and value != item.get("value")
+        empty = value in (None, "", [])
+        if item.get("type") == "boolean" and not empty:
+            shown = bool(value)
+        else:
+            shown = None if empty else crm_extract.display(crm_extract._field_of(item), value)
+        quotes = [e.get("quote") for e in item.get("evidence") or [] if isinstance(e, dict)]
+        fields.append({
+            "key": item["key"], "label": item.get("label") or item["key"], "value": shown,
+            "external": item.get("source") == "external",
+            "missing": bool(item.get("required")) and empty and item.get("source") != "external",
+            "edited": edited, "quote": next((q for q in quotes if q), None) if not edited else None})
+    return {"form": row.get("form_name") or result.get("form_name"), "status": row["status"],
+            "filled_at": row["created_at"], "reviewed_at": row["reviewed_at"], "fields": fields}
+
+
+def _failed_checks(items) -> list[dict]:
+    """The checks of this call that ended in an error and were not put right by a later run, with
+    the reason: a missing card on the call page must say why."""
+    last: dict[str, dict] = {}
+    for item in items:                                   # oldest first
+        for name, state in (_json(item["checks"]) or {}).items():
+            if isinstance(state, dict):
+                last[name] = state
+    return [{"check": name, "error": state.get("error") or ""}
+            for name, state in last.items() if state.get("status") == "error"]
+
+
 async def call(client_id: str, job_id: str, weak_below: float) -> dict | None:
     async with pool().acquire() as conn:
         r = await conn.fetchrow(
@@ -491,8 +550,15 @@ async def call(client_id: str, job_id: str, weak_below: float) -> dict | None:
               LEFT JOIN call_meta m ON m.client_id = j.client_id AND m.job_id = j.id
              WHERE j.id = $1::uuid AND j.client_id = $2::uuid
             """, job_id, client_id)
-    if r is None:
-        return None
+        if r is None:
+            return None
+        summary = await conn.fetchval(
+            "SELECT summary FROM call_summaries WHERE client_id = $1::uuid "
+            "AND job_ids = ARRAY[$2::uuid] ORDER BY created_at DESC LIMIT 1", client_id, job_id)
+        items = await conn.fetch(
+            "SELECT checks FROM bulk_items WHERE client_id = $1::uuid AND job_id = $2::uuid "
+            "ORDER BY created_at", client_id, job_id)
+    forms = [_crm_form(f) for f in await crm_store.latest_results(client_id, job_id)]
     segments = []
     for seg in _json(r["segments"]) or []:
         if isinstance(seg, dict):
@@ -509,6 +575,8 @@ async def call(client_id: str, job_id: str, weak_below: float) -> dict | None:
                  "fields": _json(r["fields"]) or {}},
         "score": score, "weak": isinstance(score, (int, float)) and score < weak_below,
         "scorecard": card, "tone": _tone(r["semantic"]), "factcheck": _factcheck(r["kb_check"]),
+        "summary": _summary(summary), "crm": [f for f in forms if f],
+        "failed_checks": _failed_checks(items),
         "transcript": r["transcript"] or "", "segments": segments, "has_audio": r["has_audio"],
     }
 

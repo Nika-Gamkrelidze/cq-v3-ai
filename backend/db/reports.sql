@@ -106,6 +106,12 @@ CREATE INDEX IF NOT EXISTS report_changes_client ON report_changes (client_id, a
 ALTER TABLE bulk_runs ADD COLUMN IF NOT EXISTS intake_day date NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS bulk_runs_intake_day ON bulk_runs (client_id, intake_day)
     WHERE origin = 'intake';
+-- A day the tenant's system sends again (`backfill_day` on POST /v1/calls/audio) gets a run of its
+-- own: origin 'intake' too, intake_day NULL (so it never touches the arrival day's run or its
+-- maximum) and the CALLS' day here.
+ALTER TABLE bulk_runs ADD COLUMN IF NOT EXISTS backfill_day date NULL;
+CREATE INDEX IF NOT EXISTS bulk_runs_backfill_day ON bulk_runs (client_id, backfill_day)
+    WHERE backfill_day IS NOT NULL;
 -- Finding a call's intake file by the tenant's reference.
 CREATE INDEX IF NOT EXISTS bulk_items_ref ON bulk_items (client_id, external_ref)
     WHERE external_ref IS NOT NULL;
