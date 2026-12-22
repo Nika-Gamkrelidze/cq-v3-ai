@@ -171,6 +171,10 @@ class ChatContext:
     # name, URLs, opened token, settings, error), loaded by the router for autopilot turns only.
     # None = CQ's own pipeline.
     engine: dict | None = None
+    # The customer's custom parameters AS THE WEBSITE PASSED THEM on this request (None = none).
+    # In memory only: it may hold the user's token, which goes to Briano and nowhere else. What is
+    # stored and shown to the model is `envelope["details"]` (chat_metadata.split).
+    metadata: dict | None = None
 
 
 def _cfg(cfg: dict, key: str):
@@ -785,7 +789,7 @@ async def _engine_answer(ctx: ChatContext, ev: "_Seq", done, stages: dict, max_c
     result = await chat_engine.answer(
         engine, client_id=ctx.client_id, conversation_id=ctx.conversation_id,
         text=text, locale=ctx.locale, integration_id=ctx.integration_id,
-        turn_id=ctx.turn_id, suggest_ref=ctx.suggest_ref)
+        turn_id=ctx.turn_id, suggest_ref=ctx.suggest_ref, metadata=ctx.metadata)
     stages["engine"] = _ms(t)
 
     if not result.ok:

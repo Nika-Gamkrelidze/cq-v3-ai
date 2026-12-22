@@ -42,7 +42,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import settings as app_settings
-from ..services import (attribution, chat, chat_copy, chat_engine_store, chat_store, limits, llm,
+from ..services import (attribution, chat, chat_copy, chat_engine_store, chat_metadata,
+                        chat_store, limits, llm,
                         settings_store)
 from ..services.auth import (Principal, assert_expected_tenant, make_token,
                              resolve_principal, verify_token)
@@ -278,6 +279,9 @@ class TurnIn(BaseModel):
     # it here is a validation error (422), not a silent upgrade.
     mode: str = "assist"                   # assist — human in the loop (see POST /answer)
     customer_ref: str | None = None        # opaque end-user id, metering only
+    # The customer's custom parameters from the website (docs/CHAT_INTEGRATION.md §5.2a): the
+    # COMPLETE current set. Present = replaces the stored set ({} clears); absent = unchanged.
+    metadata: dict | None = None
     precompute: bool = True                # false => the caller will drive GET /stream instead
 
     @field_validator("mode")
@@ -310,6 +314,10 @@ class AnswerIn(BaseModel):
     display_name: str | None = Field(default=None, max_length=200)
     subject: str | None = Field(default=None, max_length=200)
     attachment: str | None = Field(default=None, max_length=200)
+    # The customer's custom parameters from the website — the complete current set. SwiftChat
+    # leaves it out when the website cleared them, so ABSENT MEANS EMPTY here (a logout must
+    # reach Briano); contract §5.2a.
+    metadata: dict | None = None
 
 
 class RegenerateIn(BaseModel):
@@ -391,11 +399,17 @@ async def post_turn(
     if len(content) > MAX_TURN_CHARS:
         return _err(413, f"content exceeds {MAX_TURN_CHARS} characters.", "content_too_large")
 
+    try:
+        meta = chat_metadata.validate(body.metadata)
+    except chat_metadata.MetadataError as exc:
+        return _err(422, str(exc), "invalid_metadata")
+
     cfg = await chat_store.get_chat_config(p.client_id)
 
     conversation_id = await chat_store.upsert_conversation(
         p.client_id, body.conversation_ref, channel=body.channel, locale=body.locale,
         mode=body.mode, customer_ref=x_cq_end_user or body.customer_ref)
+    await _store_metadata(str(p.client_id), str(conversation_id), meta, absent_clears=False)
     turn_ref = body.turn_ref or idempotency_key or uuid.uuid4().hex
     turn_id, turn_is_new = await chat_store.append_turn(
         p.client_id, conversation_id, turn_ref=turn_ref, idempotency_key=idempotency_key,
@@ -583,11 +597,22 @@ async def _safe_fail(client_id: str, suggest_ref: str, error: str) -> None:
         log.warning("could not mark suggestion %s failed: %s", suggest_ref, exc)
 
 
+async def _store_metadata(client_id: str, conversation_id: str, meta: dict | None,
+                           *, absent_clears: bool) -> None:
+    """Replace the conversation's stored custom parameters with this request's set, minus what a
+    Briano workspace sends on as the user's token (never stored). `meta` None = not sent."""
+    if meta is None and not absent_clears:
+        return
+    mapping = await chat_engine_store.metadata_map(client_id)
+    await chat_store.set_custom(client_id, conversation_id, chat_metadata.split(meta, mapping))
+
+
 async def _build_context(client_id: str, conversation_id: str, suggest_ref: str,
                          locale: str | None, mode: str, integration_id: str | None,
                          cfg: dict, *, conversation_ref: str | None = None,
                          turn_ref: str | None = None, channel: str = "web",
-                         envelope: dict | None = None, turn_id=None) -> chat.ChatContext:
+                         envelope: dict | None = None, turn_id=None,
+                         metadata: dict | None = None) -> chat.ChatContext:
     """Everything the engine needs, assembled OFF the request path.
 
     The model id is read from `settings_store` — never hardcoded, because the admin panel owns
@@ -611,8 +636,11 @@ async def _build_context(client_id: str, conversation_id: str, suggest_ref: str,
     fallback = str((cfg.get("languages") or ["ka"])[0] or "ka")
     # The public bot also needs the conversation's off-topic count and the tenant's name for its
     # triage prompt. The copilot needs neither, and its background path stays one query lighter.
-    extra = (await chat_store.get_conversation_context(client_id, conversation_id)
-             if mode == MODE_AUTOPILOT else {})
+    extra = await chat_store.get_conversation_context(client_id, conversation_id)
+    # What the customer's website passed (stored part only), quarantined with the message.
+    envelope = dict(envelope or {})
+    if extra.get("custom"):
+        envelope["details"] = extra["custom"]
     # The workspace's other answer engine (Briano), for the public bot only: the copilot always
     # drafts from CQ's own knowledge base, whoever answers the customer.
     engine = (await chat_engine_store.load_active(client_id)
@@ -623,7 +651,7 @@ async def _build_context(client_id: str, conversation_id: str, suggest_ref: str,
         messages=messages, cfg=cfg, api_key=app_cfg["anthropic_api_key"],
         model=app_cfg["llm_model"], mode=mode, integration_id=integration_id,
         conversation_ref=conversation_ref, turn_ref=turn_ref, channel=channel,
-        turn_id=str(turn_id) if turn_id else None, envelope=envelope or {},
+        turn_id=str(turn_id) if turn_id else None, envelope=envelope, metadata=metadata,
         business_name=extra.get("business_name"), industry=extra.get("industry"),
         off_topic_count=int(extra.get("off_topic_count") or 0),
         # The Default bot tab's model, else the deployment's fast chat default.
@@ -1119,9 +1147,15 @@ async def answer(
         return _err(409, "Automated answering is not enabled for this tenant.",
                     "autopilot_not_enabled")
 
+    try:
+        meta = chat_metadata.validate(body.metadata)
+    except chat_metadata.MetadataError as exc:
+        return _err(422, str(exc), "invalid_metadata")
+
     conversation_id = await chat_store.upsert_conversation(
         p.client_id, body.conversation_ref, channel=body.channel, locale=body.locale,
         mode=MODE_AUTOPILOT, customer_ref=x_cq_end_user or body.customer_ref)
+    await _store_metadata(str(p.client_id), str(conversation_id), meta, absent_clears=True)
     turn_ref = body.turn_ref or idempotency_key or uuid.uuid4().hex
     turn_id, turn_is_new = await chat_store.append_turn(
         p.client_id, conversation_id, turn_ref=turn_ref, idempotency_key=idempotency_key,
@@ -1163,7 +1197,8 @@ async def answer(
         channel=body.channel, turn_id=turn_id,
         envelope={"channel": body.channel, "text": content,
                   "display_name": body.display_name, "subject": body.subject,
-                  "attachment": body.attachment})
+                  "attachment": body.attachment},
+        metadata=meta)
     ctx.prep_ms = int((time.monotonic() - received) * 1000)
 
     _INFLIGHT.add(key)

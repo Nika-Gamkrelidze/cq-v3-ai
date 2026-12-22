@@ -143,6 +143,22 @@ async def upsert_conversation(
         ))
 
 
+async def set_custom(client_id: str, conversation_id: str, custom: dict) -> None:
+    """Replace the conversation's stored custom parameters (`metadata->'custom'`; {} clears).
+    The parameters a Briano workspace sends on are already removed (chat_metadata.split)."""
+    async with pool().acquire() as conn:
+        await conn.execute(
+            """
+            UPDATE chat_conversations
+               SET metadata = CASE WHEN $3::jsonb = '{}'::jsonb
+                                   THEN COALESCE(metadata, '{}'::jsonb) - 'custom'
+                                   ELSE COALESCE(metadata, '{}'::jsonb)
+                                        || jsonb_build_object('custom', $3::jsonb) END,
+                   updated_at = now()
+             WHERE client_id = $1::uuid AND id = $2::uuid
+            """, client_id, conversation_id, json.dumps(custom, ensure_ascii=False))
+
+
 async def purge_conversation(client_id: str, external_ref: str) -> int:
     """GDPR erase: drop the thread and (by cascade) its turns, suggestions and feedback.
 
@@ -285,7 +301,7 @@ async def get_conversation_context(client_id: str, conversation_id: str) -> dict
     that same column, so the JOIN cannot land on another tenant's row. A missing conversation
     is not an error — it reads as a fresh conversation of an unnamed business.
     """
-    out = {"off_topic_count": 0, "business_name": None, "industry": None}
+    out = {"off_topic_count": 0, "business_name": None, "industry": None, "custom": {}}
     if not client_id or not conversation_id:
         return out
     async with pool().acquire() as conn:
@@ -305,6 +321,8 @@ async def get_conversation_context(client_id: str, conversation_id: str) -> dict
         pass
     out["business_name"] = row["name"]
     out["industry"] = row["industry"]
+    custom = meta.get("custom")
+    out["custom"] = custom if isinstance(custom, dict) else {}
     return out
 
 

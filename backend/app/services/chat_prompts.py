@@ -35,7 +35,7 @@ along the seam already marked below with no prompt rewrite.
 import logging
 import re
 
-from . import chat_copy, chat_hours, chat_safety
+from . import chat_copy, chat_hours, chat_metadata, chat_safety
 from .retrieval import format_context
 
 log = logging.getLogger("cq")
@@ -729,6 +729,10 @@ def wrap_untrusted(envelope: dict) -> str:
         value = _clip(envelope.get(field), 200).strip()
         if value:
             parts.append(f"{field}: {_strip_closing_tag(value)}")
+    details = chat_metadata.prompt_lines(envelope.get("details"))
+    if details:
+        parts.append("details the customer's website passed (unverified):")
+        parts.extend("  " + _strip_closing_tag(line) for line in details)
     text = _strip_closing_tag(_clip(envelope.get("text")).strip())
     parts.append(f"text: {text}")
     return ("<untrusted_customer_message>\n"

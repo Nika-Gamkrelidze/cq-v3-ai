@@ -551,6 +551,38 @@ A reply that is not the KB-grounded answer — small talk, a general answer, an 
 safety reply, cut-off copy — can reach `done` without a single `delta`; render from
 `done.turn.reply.text` either way.
 
+### 5.2a Custom parameters — `metadata` on `/answer` and `/turns`
+
+A customer's website can pass values to the chat widget (a logged-in user's token or ID, a phone
+number, a name, a policy number). The chat service forwards them as `metadata`, **the complete
+current set on every request**, and CQ hands the ones the workspace maps to the answer engine.
+
+```json
+{ "conversation_ref": "c-1", "content": "…", "metadata": { "token": "usr_…", "name": "Nino" } }
+```
+
+* **Shape and limits** (the same as SwiftChat's): an object of up to 50 keys, keys of 1 to 64
+  characters, texts up to 2,000 characters, nested objects and arrays up to depth 4, 16 KB in all.
+  A breach is `422 invalid_metadata` with the reason, and nothing is stored.
+* **Replace, never merge.** A request that carries `metadata` replaces the stored set; `{}` clears it.
+  On `/turns` an absent field changes nothing (a mirrored operator message carries none). On
+  **`/answer` an absent field means the empty set**: SwiftChat leaves `metadata` out after the
+  website cleared the values (a logout), and that must reach the engine.
+* **Briano.** The workspace's `metadata_map` (engine card, default `{"token": "token"}`) says which
+  Briano key is filled by which parameter. Those values go to Briano, unchanged, as `metadata` when a
+  thread is created: `{"provider": "gpi", "metadata": {"token": "<the user's token>"}}`. Briano takes
+  metadata only at creation, so when the mapped values differ from those the open thread was
+  created with (login, logout, another account) CQ retires the thread and the next message opens a
+  new one; Briano starts that thread fresh, CQ keeps the history. Other parameters are not sent.
+* **The mapped value is a secret.** It is never stored or logged and is scrubbed from error texts;
+  CQ keeps only an HMAC fingerprint of what the thread was created with. Send it with every request.
+* **Everything else is stored** on the conversation (removed by the GDPR purge), shown to CQ's own
+  model and to the hand-over summary inside the untrusted-customer block (never as an instruction,
+  never steering retrieval or permissions).
+* **Unverified.** The browser can forge any value. CQ never decides who the customer is from it;
+  the engine (Briano) must validate the token, and the site should pass an unguessable token, not
+  a guessable ID.
+
 ### 5.3 `POST /v1/chat/turns` — scope `chat:turn` — **202** — the copilot ingest
 
 Call it for **every** message once a conversation is handed off — customer messages *and*

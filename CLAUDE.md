@@ -583,6 +583,18 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   `can_edit` (tenant's server decides per person) gates every change; changes go to
   `report_changes` under the link's `user`; the console's tenant list has **Open report**
   (`POST /admin/reports/{tenant_id}/link`, edit rights, "CQ superadmin"). Results stay in CQ.
+- **Custom parameters from the customer's website** (2026-12-22; `services/chat_metadata.py`,
+  contract `docs/CHAT_INTEGRATION.md` §5.2a). SwiftChat sends `metadata` (the complete current set)
+  on `/v1/chat/answer` and `/turns`; CQ is the middleware to Briano: the workspace's
+  `chat_engines.settings.metadata_map` (default `token=token`, engine card) picks values that go to
+  Briano unchanged as `metadata` at thread creation. Do not undo: **absent means empty on
+  `/answer`** (SwiftChat omits the field after a logout, and the old token must not stay) but
+  "unchanged" on `/turns`; a mapped value is never stored, logged or put in a prompt (only an HMAC
+  fingerprint in `metadata->'engine'->'meta'`, and `chat_engine._scrub` on error texts); a changed
+  fingerprint retires the Briano thread (Briano takes metadata only at creation); every other
+  value is stored in `chat_conversations.metadata->'custom'` (replaced, not merged) and shown to
+  the model inside `wrap_untrusted`, unverified. Not built: Briano's other metadata keys (it names
+  only `token`), signing of the values.
 - **KB curation loop** (`routers/curation.py`, `services/curation/{miner,cluster,propose,apply,
   runner}.py`, `db/curation.sql`, run by `cq-worker`): nightly, per tenant (staggered 02:00–05:00
   UTC), chat turns + call transcripts are mined → clustered → turned into KB **add / update /

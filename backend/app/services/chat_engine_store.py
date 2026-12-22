@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from ..db import pool
-from . import secrets
+from . import chat_metadata, secrets
 
 log = logging.getLogger("cq")
 
@@ -71,6 +71,10 @@ SETTINGS_DEFAULTS: dict = {
     "thread_type": "",
     # The model name usage rows carry, so /usage can price Briano calls.
     "model_label": "briano",
+    # {Briano metadata key: name of the custom parameter the customer's website passes}. The value
+    # goes to Briano unchanged when a thread is created and is never stored (services/
+    # chat_metadata.py). {} = send nothing. Briano names only `token`, "the user's token".
+    "metadata_map": {"token": "token"},
 }
 
 _LOCALE_RE = re.compile(r"[a-z]{2}(?:[-_][A-Za-z]{2})?")
@@ -223,6 +227,11 @@ def validate_settings(settings) -> dict:
             if v and v not in ("chat", "assistant"):
                 raise ValueError(f"{f} must be chat or assistant (or empty)")
             out[key] = v
+        elif key == "metadata_map":
+            try:
+                out[key] = chat_metadata.validate_map(value)
+            except ValueError as exc:
+                raise ValueError(f"{f} {exc}") from exc
         elif key == "model_label":
             v = str(value).strip()
             if not _MODEL_RE.fullmatch(v):
@@ -422,8 +431,18 @@ async def load_for_test(client_id: str) -> dict | None:
 # ---------------------------------------------------------------------------
 # The per-conversation thread (chat_conversations.metadata->'engine')
 # ---------------------------------------------------------------------------
+async def metadata_map(client_id: str) -> dict:
+    """The parameters this workspace's Briano engine sends on (and so CQ does not store):
+    `{Briano key: parameter name}`, empty unless Briano is the chosen, enabled engine."""
+    row = await _row(client_id)
+    if row is None or row["engine"] != ENGINE_BRIANO or not row["enabled"]:
+        return {}
+    return dict(effective_settings(row["settings"]).get("metadata_map") or {})
+
+
 async def get_thread(client_id: str, conversation_id: str) -> dict | None:
-    """`{"name", "thread_id", "thread_at" (datetime), "locale"}` or None."""
+    """`{"name", "thread_id", "thread_at" (datetime), "locale", "meta"}` or None. `meta` is
+    the fingerprint of the metadata the thread was created with ('' = none)."""
     if not client_id or not conversation_id:
         return None
     async with pool().acquire() as conn:
@@ -441,7 +460,7 @@ async def get_thread(client_id: str, conversation_id: str) -> dict | None:
     if at is not None and at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
     return {"name": state.get("name"), "thread_id": thread_id, "thread_at": at,
-            "locale": state.get("locale")}
+            "locale": state.get("locale"), "meta": str(state.get("meta") or "")}
 
 
 async def mark_engine(client_id: str, conversation_id: str, *, name: str,
@@ -467,11 +486,12 @@ async def mark_engine(client_id: str, conversation_id: str, *, name: str,
 
 
 async def save_thread(client_id: str, conversation_id: str, *, name: str, thread_id: str,
-                      locale: str, at: datetime | None = None) -> None:
+                      locale: str, at: datetime | None = None, meta: str = "") -> None:
     """Record the conversation's engine thread. Also the mark the curation miner reads to leave
     this conversation's bot turns out of CQ's knowledge-gap mining (they were never CQ's)."""
     at = at or datetime.now(timezone.utc)
-    state = {"name": name, "thread_id": thread_id, "thread_at": at.isoformat(), "locale": locale}
+    state = {"name": name, "thread_id": thread_id, "thread_at": at.isoformat(), "locale": locale,
+             "meta": meta}
     async with pool().acquire() as conn:
         await conn.execute(
             """

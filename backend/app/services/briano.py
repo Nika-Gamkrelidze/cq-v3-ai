@@ -218,8 +218,10 @@ class BrianoClient:
                               status=status)
         return payload
 
-    async def create_thread(self, locale: str, *, timeout: float) -> str:
-        """POST /{locale}/threads -> the new thread id."""
+    async def create_thread(self, locale: str, *, timeout: float,
+                            metadata: dict | None = None) -> str:
+        """POST /{locale}/threads -> the new thread id. `metadata` (the customer's own token,
+        mapped by the workspace) goes as Briano's `metadata` object, unchanged."""
         body: dict = {}
         config = {k: v for k, v in (("search_type", self.cfg.search_type),
                                      ("type", self.cfg.thread_type)) if v}
@@ -227,6 +229,8 @@ class BrianoClient:
             body["config"] = config
         if self.cfg.provider:
             body["provider"] = self.cfg.provider
+        if metadata:
+            body["metadata"] = metadata
         payload = await self._request("POST", self._rest_url(locale, "threads"), body=body,
                                       timeout=timeout)
         data = payload.get("data")

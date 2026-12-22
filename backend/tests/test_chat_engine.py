@@ -51,12 +51,14 @@ class FakeBriano:
         self.errors: list = []
         self.tool_calls: list = []
         self.threads = 0
+        self.thread_metadata: list = []     # what each create_thread was given
         self.asks: list[tuple] = []
         self.delay = 0.0
         self.active = 0
         self.max_active = 0
 
-    async def create_thread(self, locale, *, timeout):
+    async def create_thread(self, locale, *, timeout, metadata=None):
+        self.thread_metadata.append(metadata)
         self.threads += 1
         return f"thr_{self.threads}"
 
@@ -84,9 +86,10 @@ def env(monkeypatch):
     async def _get_thread(client_id, conversation_id):
         return threads.get(conversation_id)
 
-    async def _save_thread(client_id, conversation_id, *, name, thread_id, locale, at=None):
+    async def _save_thread(client_id, conversation_id, *, name, thread_id, locale, at=None,
+                           meta=""):
         threads[conversation_id] = {"name": name, "thread_id": thread_id, "locale": locale,
-                                    "thread_at": at or datetime.now(timezone.utc)}
+                                    "thread_at": at or datetime.now(timezone.utc), "meta": meta}
 
     marks: list = []
 

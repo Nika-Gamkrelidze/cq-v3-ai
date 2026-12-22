@@ -35,6 +35,7 @@ interface EngineSettings {
   allow_all_links?: boolean;
   handoff_phrases?: string[];
   handoff_tools?: string[];
+  metadata_map?: Record<string, string>;
   [k: string]: unknown;
 }
 interface Engine {
@@ -83,6 +84,7 @@ export function EngineCard({ onEngine }: { onEngine?: (s: EngineState) => void }
   const [allLinks, setAllLinks] = useState(false);
   const [phrases, setPhrases] = useState('');
   const [tools, setTools] = useState('');
+  const [metaMap, setMetaMap] = useState('token=token');
   const [busy, setBusy] = useState<'' | 'save' | 'test' | 'remove'>('');
   const [msg, setMsg] = useState<{ text: string; kind: '' | 'ok' | 'err' }>({ text: '', kind: '' });
 
@@ -107,6 +109,8 @@ export function EngineCard({ onEngine }: { onEngine?: (s: EngineState) => void }
     setAllLinks(s.allow_all_links === true);
     setPhrases(list(s.handoff_phrases).join('\n'));
     setTools(list(s.handoff_tools).join(', '));
+    const mm = (s.metadata_map && typeof s.metadata_map === 'object') ? s.metadata_map : {};
+    setMetaMap(Object.entries(mm).map(([k, v]) => `${k}=${v}`).join('\n'));
     onEngine?.({ engine: e.engine || 'cq', enabled: !!e.enabled && (e.engine || 'cq') !== 'cq',
                 handoff_mode: s.handoff_mode === 'engine' ? 'engine' : 'cq' });
   }, [onEngine]);
@@ -153,6 +157,10 @@ export function EngineCard({ onEngine }: { onEngine?: (s: EngineState) => void }
         allow_all_links: allLinks,
         handoff_phrases: split(phrases, /\n+/),
         handoff_tools: split(tools, /[,\s]+/),
+        metadata_map: Object.fromEntries(split(metaMap, /\n+/).map(l => {
+          const i = l.indexOf('=');
+          return i < 0 ? [l, l] : [l.slice(0, i).trim(), l.slice(i + 1).trim()];
+        })),
       },
     };
   };
@@ -305,6 +313,11 @@ export function EngineCard({ onEngine }: { onEngine?: (s: EngineState) => void }
               <textarea id="e_phrases" value={phrases} onChange={e => setPhrases(e.target.value)} />
               <label htmlFor="e_tools" style={{ marginTop: 12 }}>{t('eng.tools')}</label>
               <input id="e_tools" value={tools} spellCheck={false} onChange={e => setTools(e.target.value)} />
+              <label htmlFor="e_meta" style={{ marginTop: 12 }}>
+                <span>{t('eng.meta')}</span> <Tip text={t('eng.meta.hint')} />
+              </label>
+              <textarea id="e_meta" value={metaMap} spellCheck={false} placeholder="token=token"
+                        onChange={e => setMetaMap(e.target.value)} />
               <label className="inline" style={{ gap: 8, marginTop: 14 }}>
                 <input type="checkbox" style={{ width: 'auto' }} checked={enabled}
                        onChange={e => setEnabled(e.target.checked)} />

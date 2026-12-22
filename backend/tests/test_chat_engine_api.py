@@ -55,7 +55,7 @@ class _Fake:
         self.asks = []
         self.sockets = []
 
-    async def create_thread(self, locale, *, timeout):
+    async def create_thread(self, locale, *, timeout, metadata=None):
         self.threads += 1
         return f"thr_{self.threads}"
 
@@ -152,7 +152,7 @@ def test_test_connection_uses_the_stored_settings(api, ws, fake):
                                        ("websocket", briano.WS_REJECTED)])
 def test_test_connection_says_which_address_failed(api, ws, monkeypatch, step, code):
     class _Broken(_Fake):
-        async def create_thread(self, locale, *, timeout):
+        async def create_thread(self, locale, *, timeout, metadata=None):
             if step == "rest":
                 raise briano.BrianoError(code, "refused")
             return await super().create_thread(locale, timeout=timeout)

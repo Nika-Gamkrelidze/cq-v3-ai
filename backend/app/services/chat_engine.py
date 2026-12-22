@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from . import briano, chat_engine_store, chat_safety, llm
+from . import briano, chat_engine_store, chat_metadata, chat_safety, llm
 
 log = logging.getLogger("cq")
 
@@ -125,12 +125,15 @@ def _thread_usable(thread: dict | None, engine: dict, now: datetime) -> bool:
 
 
 async def _new_thread(client: briano.BrianoClient, engine: dict, client_id: str,
-                      conversation_id: str, locale: str, deadline: float) -> tuple[str, str]:
+                      conversation_id: str, locale: str, deadline: float, *,
+                      metadata: dict | None = None, meta: str = "") -> tuple[str, str]:
     """Create and record a thread; returns (thread_id, locale used). A locale Briano refuses is
-    retried once with `default_locale`."""
+    retried once with `default_locale`. `metadata` is what Briano gets at creation (the
+    customer's mapped values); `meta` is its fingerprint, stored so a change retires the thread."""
     settings = engine.get("settings") or {}
     try:
-        thread_id = await client.create_thread(locale, timeout=deadline - time.monotonic())
+        thread_id = await client.create_thread(locale, timeout=deadline - time.monotonic(),
+                                               metadata=metadata)
     except briano.BrianoError as exc:
         fallback = str(settings.get("default_locale") or "en")
         if exc.code != briano.BAD_LOCALE or fallback == locale:
@@ -138,10 +141,11 @@ async def _new_thread(client: briano.BrianoClient, engine: dict, client_id: str,
         log.warning("engine %s refused locale %r for client=%s; using %r",
                     engine.get("name"), locale, client_id, fallback)
         locale = fallback
-        thread_id = await client.create_thread(locale, timeout=deadline - time.monotonic())
+        thread_id = await client.create_thread(locale, timeout=deadline - time.monotonic(),
+                                               metadata=metadata)
     try:
         await chat_engine_store.save_thread(client_id, conversation_id, name=engine["name"],
-                                            thread_id=thread_id, locale=locale)
+                                            thread_id=thread_id, locale=locale, meta=meta)
     except Exception as exc:  # noqa: BLE001 — the answer still works; the next message re-creates
         log.warning("could not store engine thread conversation=%s: %s", conversation_id, exc)
     return thread_id, locale
@@ -149,8 +153,14 @@ async def _new_thread(client: briano.BrianoClient, engine: dict, client_id: str,
 
 async def answer(engine: dict, *, client_id: str, conversation_id: str, text: str,
                  locale: str | None, integration_id: str | None = None,
-                 turn_id: str | None = None, suggest_ref: str | None = None) -> EngineResult:
+                 turn_id: str | None = None, suggest_ref: str | None = None,
+                 metadata: dict | None = None) -> EngineResult:
     """One customer message through the workspace's engine. Never raises.
+
+    `metadata` is the customer's current custom parameters as the website passed them (None =
+    none). The workspace's `metadata_map` picks what goes to Briano, unchanged, when a thread is
+    created; a thread created for other values is retired and a new one opened, so a person who
+    logs in or out mid-chat never talks on the previous identity's thread.
 
     After a failure the conversation is marked as served by the engine (the curation miner's
     signal), and — unless the failure proves the message never reached Briano — its thread is
@@ -168,6 +178,15 @@ async def answer(engine: dict, *, client_id: str, conversation_id: str, text: st
 
     client = client_factory(engine)
     token = str(engine.get("token") or "")
+    sent = chat_metadata.briano_payload(metadata, settings.get("metadata_map"))
+    fp = chat_metadata.fingerprint(sent)
+    hidden = chat_metadata.secrets_of(sent)
+
+    def _scrub(text: str) -> str:
+        text = briano.redact(text, token)
+        for s in hidden:
+            text = text.replace(s, "***")
+        return text
     result: EngineResult
     called = False
     try:
@@ -176,12 +195,13 @@ async def answer(engine: dict, *, client_id: str, conversation_id: str, text: st
             called = True
             thread = await chat_engine_store.get_thread(client_id, conversation_id)
             new = False
-            if _thread_usable(thread, engine, _now()):
+            if _thread_usable(thread, engine, _now()) and str(thread.get("meta") or "") == fp:
                 thread_id = thread["thread_id"]
                 loc = str(thread.get("locale") or path_locale(settings, locale))
             else:
                 thread_id, loc = await _new_thread(client, engine, client_id, conversation_id,
-                                                   path_locale(settings, locale), deadline)
+                                                   path_locale(settings, locale), deadline,
+                                                   metadata=sent, meta=fp)
                 new = True
             try:
                 got = await client.ask(loc, thread_id, text, deadline=deadline)
@@ -191,17 +211,17 @@ async def answer(engine: dict, *, client_id: str, conversation_id: str, text: st
                 log.info("engine thread gone; starting a new one conversation=%s",
                          conversation_id)
                 thread_id, loc = await _new_thread(client, engine, client_id, conversation_id,
-                                                   loc, deadline)
+                                                   loc, deadline, metadata=sent, meta=fp)
                 new = True
                 got = await client.ask(loc, thread_id, text, deadline=deadline)
         result = EngineResult(True, text=got.text, tool_calls=got.tool_calls, via=got.via,
                               new_thread=new)
     except briano.BrianoError as exc:
-        result = EngineResult(False, code=exc.code, message=str(exc))
+        result = EngineResult(False, code=exc.code, message=_scrub(str(exc)))
         called = called and exc.code != BUSY
     except Exception as exc:  # noqa: BLE001 — see the docstring: an engine failure is a result
-        result = EngineResult(False, code=ERROR, message=briano.redact(
-            f"{type(exc).__name__}: {exc}", token)[:briano.MAX_DETAIL_CHARS])
+        result = EngineResult(False, code=ERROR, message=_scrub(
+            f"{type(exc).__name__}: {exc}")[:briano.MAX_DETAIL_CHARS])
     result.latency_ms = int((time.monotonic() - started) * 1000)
 
     if called:
