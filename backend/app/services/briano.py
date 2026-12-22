@@ -94,6 +94,10 @@ class BrianoAnswer:
     text: str
     tool_calls: list = field(default_factory=list)
     via: str = "ws"                    # "ws" | "history" — how the answer reached us
+    # Beside the text (docs/INTERACTIVE_MESSAGES.md): interactive items and the hand-over signal.
+    # Briano's own reference does not document them; the messages carry both fields.
+    actions: list = field(default_factory=list)
+    skip_ai_answer: bool = False
 
 
 def redact(text: str, token: str | None = None) -> str:
@@ -117,6 +121,12 @@ def _detail(payload, token: str) -> str:
     if not isinstance(value, str):
         value = json.dumps(value, ensure_ascii=False, default=str)
     return redact(value, token)[:MAX_DETAIL_CHARS]
+
+
+def _actions(message: dict) -> list:
+    """`message.actions` when it is a list (anything else is no actions)."""
+    actions = message.get("actions")
+    return actions if isinstance(actions, list) else []
 
 
 def _content_text(message: dict) -> str:
@@ -342,6 +352,8 @@ class BrianoClient:
         tool_calls = message.get("tool_calls")
         return BrianoAnswer(text=_content_text(message),
                             tool_calls=tool_calls if isinstance(tool_calls, list) else [],
+                            actions=_actions(message),
+                            skip_ai_answer=message.get("skip_ai_answer") is True,
                             via="ws")
 
     # --- one exchange ----------------------------------------------------------------------------
@@ -397,10 +409,13 @@ def answer_after_last_user(messages: list[dict], text: str) -> BrianoAnswer | No
         if (str(m.get("role") or "") == "assistant"
                 and str(m.get("status") or "completed").lower() == "completed"):
             body = _content_text(m)
-            if body:
+            actions = _actions(m)
+            if body or actions:
                 tool_calls = m.get("tool_calls")
                 return BrianoAnswer(text=body,
                                     tool_calls=tool_calls if isinstance(tool_calls, list) else [],
+                                    actions=actions,
+                                    skip_ai_answer=m.get("skip_ai_answer") is True,
                                     via="history")
     return None
 

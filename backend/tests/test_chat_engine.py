@@ -50,6 +50,8 @@ class FakeBriano:
         self.answers: list[str] = ["Your travel policy covers medical costs abroad."]
         self.errors: list = []
         self.tool_calls: list = []
+        self.actions: list = []
+        self.skip_ai_answer = False
         self.threads = 0
         self.asks: list[tuple] = []
         self.delay = 0.0
@@ -72,7 +74,9 @@ class FakeBriano:
                 if err is not None:
                     raise err
             text_out = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
-            return briano.BrianoAnswer(text=text_out, tool_calls=list(self.tool_calls))
+            return briano.BrianoAnswer(text=text_out, tool_calls=list(self.tool_calls),
+                                       actions=list(self.actions),
+                                       skip_ai_answer=self.skip_ai_answer)
         finally:
             self.active -= 1
 

@@ -460,6 +460,17 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   had only a `rag_info` tool and told customers who asked for a person to call the hotline,
   so until Briano gets a hand-over signal, an `engine` workspace reaches a person only on a
   Briano failure.
+  **Interactive messages** (2026-12-07; `services/rich_reply.py`, contract
+  **`docs/INTERACTIVE_MESSAGES.md`**): Briano's assistant message has an `actions` array (and a
+  `skip_ai_answer` flag), always empty so far. CQ reads `choices` / `cards` / `links` / `form`
+  items from it, checks them (types the workspace enabled — `rich_types`, forms OFF by default —
+  bounded plain text, URLs through the same rule as links in the text, images https), and sends
+  them as `reply.rich` beside `reply.text`; the text is always the fallback. A `handoff` action
+  (`handoff_actions`) or, if `handoff_on_skip`, `skip_ai_answer: true` is a hand-over signal
+  (`engine_handoff:action|skip`). Taps come back as ordinary messages. CQ's side is built and
+  tested; **not built:** Briano sending any of it, and Swift Chat drawing `reply.rich` /
+  per-channel adapters (WhatsApp buttons/list, Messenger quick replies/cards) — Swift Chat's
+  `Message` has no interactive type yet.
   While Briano is the saved engine, the BOT tab folds CQ's own answer settings (persona,
   refusal, retrieval, answer policy, hours, off-topic) into a closed section and keeps what
   CQ still applies to Briano (greeting — CQ Chat shows it when a chat opens — languages,

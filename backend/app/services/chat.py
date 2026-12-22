@@ -800,7 +800,9 @@ async def _engine_answer(ctx: ChatContext, ev: "_Seq", done, stages: dict, max_c
 
     t = time.monotonic()
     verdict = chat_engine.reply_checks(result.text, result.tool_calls, settings,
-                                       max_chars=max_chars, notice=notice)
+                                       max_chars=max_chars, notice=notice,
+                                       actions=result.actions,
+                                       skip_ai_answer=result.skip_ai_answer)
     stages["validate"] = _ms(t)
     if verdict.empty:
         yield done(reason="engine_empty", text=notice, handoff=_handoff("engine_empty", ctx),
@@ -809,10 +811,13 @@ async def _engine_answer(ctx: ChatContext, ev: "_Seq", done, stages: dict, max_c
     if not verdict.answered:
         log.info("engine %s reply withheld: %s (client=%s)",
                  name, verdict.hand_reason, ctx.client_id)
+    if verdict.dropped:
+        log.info("engine %s: interactive items not passed on (client=%s): %s",
+                 name, ctx.client_id, "; ".join(verdict.dropped)[:300])
     handoff = (await _handoff_for(verdict.hand_reason) if verdict.hand_reason
                else _no_handoff())
     yield done(reason=REASON_ENGINE, text=verdict.text, handoff=handoff,
-               scope=_engine_scope(verdict.answered))
+               scope=_engine_scope(verdict.answered), rich=verdict.rich)
 
 
 async def preview_engine(cfg: dict, engine: dict | None, text: str, *, thread_id: str | None,
@@ -828,7 +833,8 @@ async def preview_engine(cfg: dict, engine: dict | None, text: str, *, thread_id
     max_chars = int(_num(_cfg(cfg, "max_reply_chars"), DEFAULTS["max_reply_chars"]))
     out: dict = {"thread_id": thread_id, "locale": chat_prompts.normalize_locale(locale),
                  "original": None, "error": None, "engine_ms": None, "via": None,
-                 "tool_calls": 0, "tool_names": [], "answered": False}
+                 "tool_calls": 0, "tool_names": [], "answered": False, "rich": None,
+                 "dropped": [], "actions_seen": [], "skip_ai_answer": False}
     escalation = (None if engine and chat_engine.engine_decides(engine.get("settings"))
                   else chat_safety.should_escalate(text, cfg))
     if escalation:
@@ -848,11 +854,14 @@ async def preview_engine(cfg: dict, engine: dict | None, text: str, *, thread_id
         else:
             verdict = chat_engine.reply_checks(
                 result.text, result.tool_calls, engine.get("settings") or {},
-                max_chars=max_chars, notice=notice)
+                max_chars=max_chars, notice=notice, actions=result.actions,
+                skip_ai_answer=result.skip_ai_answer)
             reply, hand_reason = verdict.text, verdict.hand_reason
             out.update(original=result.text, via=result.via, answered=verdict.answered,
                        tool_calls=len(result.tool_calls or []),
-                       tool_names=chat_engine.tool_names(result.tool_calls))
+                       tool_names=chat_engine.tool_names(result.tool_calls),
+                       rich=verdict.rich, dropped=verdict.dropped, actions_seen=verdict.seen,
+                       skip_ai_answer=result.skip_ai_answer)
     out["reply"] = disclose(reply, cfg, locale, channel, replied_before=replied_before)
     out["handoff"] = {"recommended": bool(hand_reason), "reason": hand_reason}
     out["latency_ms"] = _ms(started)
@@ -924,23 +933,28 @@ async def run_answer(ctx: ChatContext) -> AsyncIterator[ChatEvent]:
     max_chars = int(_num(_cfg(ctx.cfg, "max_reply_chars"), DEFAULTS["max_reply_chars"]))
     max_tokens = int(_num(_cfg(ctx.cfg, "max_tokens"), DEFAULTS["max_tokens"]))
 
-    def _reply(text: str, citations: list | None = None, answered: bool = False) -> dict:
+    def _reply(text: str, citations: list | None = None, answered: bool = False,
+               rich: dict | None = None) -> dict:
         """Every reply this engine can emit, refusals included, goes through here — so the AI
         disclosure is appended by python on the way out rather than requested in the prompt.
         See `chat_prompts.disclosure_text`: a prompt rule is something a successful injection
         can argue with, and disclosure is on ADR-001's security-bar list precisely because it
         must not be."""
-        return {"text": _disclosed(text, ctx), "citations": citations or [],
-                "answered_from_kb": answered}
+        out = {"text": _disclosed(text, ctx), "citations": citations or [],
+               "answered_from_kb": answered}
+        if rich:
+            out["rich"] = rich          # only an engine answer has it (docs/INTERACTIVE_MESSAGES.md)
+        return out
 
     def _done(*, reason: str, text: str, handoff: dict, scope: dict,
               retrieval: dict | None = None, grounded: bool = False,
-              citations: list | None = None, answered_from_kb: bool = False) -> ChatEvent:
+              citations: list | None = None, answered_from_kb: bool = False,
+              rich: dict | None = None) -> ChatEvent:
         """The one terminal event of the public bot, so no exit can forget `scope`."""
         stages["total"] = _ms(started)
         return ev("done", _envelope_for(
             ctx, retrieval=retrieval, grounded=grounded, reason=reason,
-            reply=_reply(text, citations, answered_from_kb), handoff=handoff,
+            reply=_reply(text, citations, answered_from_kb, rich), handoff=handoff,
             stages=stages, scope=scope))
 
     # 1. The operator brake, first — it must win over every tenant setting below it.

@@ -120,18 +120,35 @@ Put `url` in an iframe straight away. **It works once, within 60 seconds**; the 
 its own session for about an hour while it is open. Ask for a new link on every page load; never
 store or reuse one.
 
+Give the frame the rest of the window and let the report scroll **inside** it; the page around
+it should not scroll. (Growing the frame to the report's height instead gives two scrollbars, the
+page's and the report's, and the owner chose one, on 2026-12-09.) Measure the room under the frame
+from your own layout (padding, footer) rather than hard-coding it:
+
 ```html
-<iframe id="cq-report" src="<url>" style="width:100%;border:0;min-height:900px"
+<iframe id="cq-report" src="<url>" style="width:100%;border:0;display:block;height:calc(100vh - 150px);min-height:360px"
         referrerpolicy="strict-origin-when-cross-origin"></iframe>
 <script>
-  // Optional: the report tells the parent how tall it is.
-  addEventListener('message', function (e) {
-    if (e.origin === 'https://ai.communiq.ge' && e.data && e.data.type === 'cq-report:height') {
-      document.getElementById('cq-report').style.height = e.data.height + 'px';
+  (function () {
+    var frame = document.getElementById('cq-report'), root = document.documentElement, MIN = 360;
+    function fit() {
+      var top = frame.getBoundingClientRect().top + window.pageYOffset;
+      var below = 70;   // whatever your layout keeps under the frame (padding + footer), in px
+      var height = Math.floor(window.innerHeight - top - below);
+      frame.style.height = Math.max(height, MIN) + 'px';
+      root.style.overflowY = height >= MIN ? 'hidden' : '';   // a very short window may still scroll
     }
-  });
+    fit();
+    addEventListener('resize', fit);
+    addEventListener('load', fit);
+  })();
 </script>
 ```
+
+The report also posts `{type: 'cq-report:height', height}` to its parent whenever its content
+changes size. It is there for a site that does want the frame as tall as the report (check
+`e.origin === 'https://ai.communiq.ge'`); a site that follows the snippet above ignores it.
+GPI and IRAO do it this way (`frontend/views/cq-analysis/report.php` in their projects).
 
 Only the people allowed to see every operator's calls should reach this page (supervisors, QA).
 CQ's superadmin can open any workspace's widget, with edit rights, from the console's tenant list
