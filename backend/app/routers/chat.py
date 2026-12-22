@@ -42,8 +42,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import settings as app_settings
-from ..services import (attribution, chat, chat_copy, chat_engine_store, chat_metadata,
-                        chat_store, limits, llm,
+from ..services import (attribution, bot_events, chat, chat_copy, chat_engine_store,
+                        chat_metadata, chat_store, limits, llm,
                         settings_store)
 from ..services.auth import (Principal, assert_expected_tenant, make_token,
                              resolve_principal, verify_token)
@@ -1096,6 +1096,66 @@ async def get_config(p: Principal = Depends(require_chat("chat:turn", "chat:sugg
 # and 409 "this tenant never enabled one" are different operational events, and a caller that
 # only ever sees a polite refusal string cannot tell them apart or page anybody about them.
 # --------------------------------------------------------------------------- #
+class EventIn(BaseModel):
+    """An event from an integrated bot outside a customer message (docs/BOT_INTEGRATION_GUIDE.md §2)."""
+    type: str = Field(max_length=40)
+    conversation_ref: str = Field(min_length=1, max_length=200)
+    reason: str | None = Field(default=None, max_length=200)
+    summary: str | None = Field(default=None, max_length=2000)
+    goal: str | None = Field(default=None, max_length=200)
+    message: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/events")
+async def post_event(
+    body: EventIn,
+    p: Principal = Depends(require_chat("chat:answer")),
+    x_cq_expect_tenant: str | None = Header(default=None, alias="X-CQ-Expect-Tenant"),
+):
+    """The bot hands a chat to a person NOW, outside a turn (`type: "handover"`).
+
+    CQ writes the operator summary (unless the bot sent one) and calls SwiftChat's inbound
+    events endpoint; SwiftChat runs the same hand-over as `handoff.recommended`. Idempotent: a
+    chat already handed over answers `noop`. In a turn, do not call this: put the signal in
+    the answer (socket event / `handoff` action), which needs no second request.
+    """
+    assert_expected_tenant(p, x_cq_expect_tenant)
+    if body.type != "handover":
+        return _err(400, "Unsupported event type.", "unsupported_event")
+    client_id = str(p.client_id)
+    conversation_id = await chat_store.find_conversation(client_id, body.conversation_ref)
+    if conversation_id is None:
+        return _err(404, "Conversation not found.", "conversation_not_found")
+    reason = (body.reason or "").strip() or "bot_handover"
+    summary, goal = (body.summary or "").strip(), (body.goal or "").strip()
+    if not summary:
+        try:
+            cfg = await chat_store.get_chat_config(p.client_id)
+            ctx = await _build_context(client_id, conversation_id, f"ev_{uuid.uuid4().hex}",
+                                       None, MODE_AUTOPILOT, p.integration_id, cfg,
+                                       conversation_ref=body.conversation_ref,
+                                       turn_id=None)   # no customer message caused this call
+            made = await asyncio.wait_for(
+                chat._handoff_with_summary("engine_handoff:event", ctx, {}), timeout=20)
+            summary = str(made.get("summary") or "")
+            goal = goal or str(made.get("goal") or "")
+        except Exception as exc:  # noqa: BLE001 — a hand-over never waits on its summary
+            log.info("event hand-over without a written summary (client=%s): %s",
+                     client_id, type(exc).__name__)
+    sent = await bot_events.send_handover(client_id, {
+        "conversation_ref": body.conversation_ref, "reason": reason, "summary": summary,
+        "goal": goal, "message": body.message})
+    if sent["ok"]:
+        return {"ok": True, "result": sent["result"]}
+    code = sent["code"]
+    if code == "callback_not_configured":
+        return _err(409, "CQ has no address and key for the chat service yet.", code)
+    if code == "conversation_not_found":
+        return _err(404, "Conversation not found.", code)
+    log.warning("event hand-over not delivered (client=%s, code=%s)", client_id, code)
+    return _err(502, "The chat service did not accept the hand-over.", "callback_failed")
+
+
 @router.post("/answer")
 async def answer(
     request: Request,

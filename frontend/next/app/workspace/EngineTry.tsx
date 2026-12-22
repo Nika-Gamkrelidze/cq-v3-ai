@@ -28,7 +28,19 @@ interface TryResult {
   via: string | null;
   tool_calls: number;
   tool_names?: string[];
+  rich?: { version: number; blocks: Block[] } | null;
+  dropped?: string[];
+  actions_seen?: string[];
   live?: { autopilot: boolean; engine_enabled: boolean; killed: boolean };
+}
+/** One checked block of `reply.rich` (docs/INTERACTIVE_MESSAGES.md), as much as the preview shows. */
+interface Block {
+  type: string;
+  prompt?: string; title?: string;
+  options?: { label: string }[];
+  items?: { title: string }[];
+  links?: { label: string }[];
+  fields?: { label: string }[];
 }
 type Line = { id: number; who: 'me'; text: string } | { id: number; who: 'bot'; r: TryResult };
 
@@ -41,11 +53,28 @@ export function reasonText(reason: string, t: (k: string, v?: Record<string, str
   if (head === 'escalation') {
     return t('eng.try.why.escalation', { kind: ESC.includes(kind) ? t('eng.esc.' + kind) : kind });
   }
-  if (head === 'engine_handoff') return t('eng.try.why.phrase');
+  if (head === 'engine_handoff') {
+    return t(['phrase', 'tool', 'action', 'skip'].includes(kind) ? 'eng.try.why.' + kind
+      : 'eng.try.why.phrase');
+  }
   if (head === 'engine_timeout') return t('eng.try.why.timeout');
   if (head === 'engine_empty') return t('eng.try.why.empty');
   if (head.startsWith('engine_')) return t('eng.try.why.engine', { code: head.slice(7) });
   return reason;
+}
+
+/** What CQ would send beside the text, one line per block. */
+export function richLines(blocks: Block[], t: (k: string, v?: Record<string, string | number>) => string): string[] {
+  const join = (xs: (string | undefined)[]) => xs.filter(Boolean).join(' · ');
+  return blocks.map(b => {
+    if (b.type === 'choices') return t('eng.try.rich.choices', { items: join((b.options || []).map(o => o.label)) });
+    if (b.type === 'cards') return t('eng.try.rich.cards', { items: join((b.items || []).map(o => o.title)) });
+    if (b.type === 'links') return t('eng.try.rich.links', { items: join((b.links || []).map(o => o.label)) });
+    if (b.type === 'form') {
+      return t('eng.try.rich.form', { title: b.title || '', n: (b.fields || []).length });
+    }
+    return b.type;
+  });
 }
 
 export function EngineTry({ timeoutS }: { timeoutS: number }) {
@@ -144,6 +173,18 @@ export function EngineTry({ timeoutS }: { timeoutS: number }) {
                 <div className={s.foot}>{reasonText(r.handoff.reason, t)}</div>
               ) : null}
               {failed && r.error?.message ? <div className={s.foot}>{r.error.message}</div> : null}
+              {r.rich?.blocks?.length ? (
+                <div className={s.rich}>
+                  <div className={s.richHead}>{t('eng.try.rich')}</div>
+                  {richLines(r.rich.blocks, t).map((line, i) => <div key={i}>{line}</div>)}
+                </div>
+              ) : null}
+              {r.actions_seen?.length ? (
+                <div className={s.foot}>{t('eng.try.sent', { types: r.actions_seen.join(', ') })}</div>
+              ) : null}
+              {r.dropped?.length ? (
+                <div className={s.foot}>{t('eng.try.dropped', { why: r.dropped.join('; ') })}</div>
+              ) : null}
               {changed && open[l.id] ? <div className={s.original}>{r.original}</div> : null}
             </div>
           );

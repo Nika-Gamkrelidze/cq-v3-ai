@@ -8,6 +8,7 @@ import { ApiError, setActingTenant } from '@/lib/session';
 import { useI18n } from '@/lib/useI18n';
 import { SessionExpired, adminGet, adminSend, errText } from './api';
 import type { Tenant } from './api';
+import ChatCallback from './ChatCallback';
 import ChatConnections from './ChatConnections';
 import { killListAfter, killRowState, type KillRow, type KillState } from './logic';
 import { Msg, type Note } from './parts';
@@ -306,6 +307,7 @@ export default function BotControlTab() {
       </div>
 
       <ChatConnections />
+      <ChatCallback />
     </>
   );
 }

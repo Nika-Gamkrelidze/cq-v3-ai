@@ -460,6 +460,25 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   had only a `rag_info` tool and told customers who asked for a person to call the hotline,
   so until Briano gets a hand-over signal, an `engine` workspace reaches a person only on a
   Briano failure.
+  **Interactive messages** (2026-12-07; `services/rich_reply.py`, contract
+  **`docs/INTERACTIVE_MESSAGES.md`**): Briano's assistant message has an `actions` array (and a
+  `skip_ai_answer` flag), always empty so far. CQ reads `choices` / `cards` / `links` / `form`
+  items from it, checks them (types the workspace enabled — `rich_types`, forms OFF by default —
+  bounded plain text, URLs through the same rule as links in the text, images https), and sends
+  them as `reply.rich` beside `reply.text`; the text is always the fallback. A `handoff` action
+  (`handoff_actions`) or, if `handoff_on_skip`, `skip_ai_answer: true` is a hand-over signal
+  (`engine_handoff:action|skip`). Taps come back as ordinary messages. CQ's side is built and
+  tested. **2026-12-22: this is CommuniQ's own format for ANY bot** (vendors build from
+  `docs/BOT_INTEGRATION_GUIDE.md`); Swift Chat's side is built on its branch (web widget only).
+  **The operator hand-over event** (`briano.parse_handover_event`, `chat_engine.handoff_signal`
+  returns `event`): a `{"event": "handover", reason?, message?, goal?}` frame on the answer socket,
+  sent before or instead of the assistant message, makes the answer carry `handoff.recommended`
+  (`engine_handoff:event`, always honoured, in both hand-over modes); `message` is the reply when
+  no text follows within `EVENT_GRACE_S`. A hand-over OUTSIDE a turn is `POST /v1/chat/events`
+  (`services/bot_events.py`): CQ writes the summary and calls Swift Chat's
+  `POST /api/cq/inbound/events` (3 attempts on network/5xx, never on 4xx) with the address and
+  `cqi_` key saved in console *Bot control* (`app_settings 'chat_callback'`, key sealed, never
+  returned). Not built: a socket kept open after the turn to catch late events.
   While Briano is the saved engine, the BOT tab folds CQ's own answer settings (persona,
   refusal, retrieval, answer policy, hours, off-topic) into a closed section and keeps what
   CQ still applies to Briano (greeting — CQ Chat shows it when a chat opens — languages,

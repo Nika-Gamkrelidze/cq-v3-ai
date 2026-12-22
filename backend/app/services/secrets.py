@@ -203,7 +203,8 @@ async def _migrate(conn) -> int:
 
     total = 0
     blobs = ((settings_store.SETTINGS_KEY, settings_store.SECRET_FIELDS),
-             (settings_store.EMBEDDINGS_KEY, settings_store.EMBEDDING_SECRETS))
+             (settings_store.EMBEDDINGS_KEY, settings_store.EMBEDDING_SECRETS),
+             ("chat_callback", ("key",)))
     for key, fields in blobs:
         try:
             total += await _reseal_blob(conn, key, fields)

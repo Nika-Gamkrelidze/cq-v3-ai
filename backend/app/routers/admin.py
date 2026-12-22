@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from ..config import settings
 from ..db import pool
-from ..services import (ai_config, ai_registry, chat_credentials, chat_engine,
+from ..services import (ai_config, ai_registry, bot_events, chat_credentials, chat_engine,
                         chat_engine_store, chat_store, claude, health_metrics, limits, noc,
                         sentiment, settings_store, usage, visitors, voice)
 from ..services import chat as chat_svc
@@ -1088,6 +1088,26 @@ async def get_kill_switch():
 @router.put("/chat/kill-switch", dependencies=[Depends(require_admin)])
 async def put_kill_switch(body: KillSwitchBody):
     return await settings_store.set_autopilot_kill_switch(body.model_dump(exclude_none=True))
+
+
+class CallbackBody(BaseModel):
+    base_url: str | None = Field(default=None, max_length=300)
+    key: str | None = Field(default=None, max_length=300)
+    clear: bool | None = None
+
+
+@router.get("/chat/callback", dependencies=[Depends(require_admin)])
+async def get_chat_callback():
+    """Where CQ calls the chat service for events outside a turn (the key is never returned)."""
+    return await bot_events.public()
+
+
+@router.put("/chat/callback", dependencies=[Depends(require_admin)])
+async def put_chat_callback(body: CallbackBody):
+    try:
+        return await bot_events.save(body.model_dump(exclude_none=True))
+    except bot_events.CallbackError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 # --------------------------------------------------------------------------- #

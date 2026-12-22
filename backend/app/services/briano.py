@@ -63,6 +63,9 @@ REST_TIMEOUT_CAP_S = 15.0
 # The recovery read after a socket that closed without an answer.
 HISTORY_TIMEOUT_CAP_S = 5.0
 WS_MAX_MESSAGE_BYTES = 1 << 20
+# After a hand-over event, how long to wait for the assistant message that may follow it.
+EVENT_GRACE_S = 3.0
+EVENT_NAME = "handover"
 
 _TOKEN_QS = re.compile(r"(token=)[^&\s'\"<>]+", re.IGNORECASE)
 _BEARER = re.compile(r"(bearer\s+)[^\s'\"<>]+", re.IGNORECASE)
@@ -94,6 +97,13 @@ class BrianoAnswer:
     text: str
     tool_calls: list = field(default_factory=list)
     via: str = "ws"                    # "ws" | "history" — how the answer reached us
+    # Beside the text (docs/INTERACTIVE_MESSAGES.md): interactive items and the hand-over signal.
+    # Briano's own reference does not document them; the messages carry both fields.
+    actions: list = field(default_factory=list)
+    skip_ai_answer: bool = False
+    # The bot's hand-over event on the answer socket (docs/BOT_INTEGRATION_GUIDE.md §2):
+    # {"reason": str, "message": str, "goal": str} or None.
+    handover: dict | None = None
 
 
 def redact(text: str, token: str | None = None) -> str:
@@ -117,6 +127,35 @@ def _detail(payload, token: str) -> str:
     if not isinstance(value, str):
         value = json.dumps(value, ensure_ascii=False, default=str)
     return redact(value, token)[:MAX_DETAIL_CHARS]
+
+
+def parse_handover_event(payload) -> dict | None:
+    """The documented hand-over frame `{"event": "handover", "reason"?, "message"?, "goal"?}`
+    as `{"reason", "message", "goal"}` (bounded plain strings), else None."""
+    if not isinstance(payload, dict) or str(payload.get("event") or "").lower() != EVENT_NAME:
+        return None
+    def _s(key: str, limit: int) -> str:
+        value = payload.get(key)
+        return " ".join(value.split())[:limit] if isinstance(value, str) else ""
+    msg = payload.get("message")
+    return {"reason": _s("reason", 200) or "bot_handover",
+            "message": msg.strip()[:2000] if isinstance(msg, str) else "",
+            "goal": _s("goal", 200)}
+
+
+def _event_of(raw) -> dict | None:
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8", errors="replace")
+    try:
+        return parse_handover_event(json.loads(raw))
+    except (TypeError, ValueError):
+        return None
+
+
+def _actions(message: dict) -> list:
+    """`message.actions` when it is a list (anything else is no actions)."""
+    actions = message.get("actions")
+    return actions if isinstance(actions, list) else []
 
 
 def _content_text(message: dict) -> str:
@@ -269,6 +308,7 @@ class BrianoClient:
         url = self._ws_url(locale, thread_id)
         connected = False
         answer: BrianoAnswer | None = None
+        event: dict | None = None
         try:
             # The bound covers connecting, waiting AND closing; an answer already in hand is kept
             # even if the close handshake is what runs out of time or fails (see the excepts).
@@ -277,17 +317,33 @@ class BrianoClient:
                     connected = True
                     while answer is None:
                         try:
-                            raw = await ws.recv()
+                            if event is None:
+                                raw = await ws.recv()
+                            else:
+                                # A hand-over event came first: its assistant message, if any,
+                                # follows at once. Without one the event stands on its own.
+                                raw = await asyncio.wait_for(ws.recv(), EVENT_GRACE_S)
                         except asyncio.CancelledError:
                             raise
                         except Exception:  # noqa: BLE001 — any end of the socket is "closed"
+                            if event is not None:
+                                answer = BrianoAnswer(text="", via="ws")
+                                break
                             raise BrianoError(NO_ANSWER,
                                               "Briano closed the socket without an answer.")
+                        got = _event_of(raw)
+                        if got is not None:
+                            event = got
+                            continue
                         answer = self._read_frame(raw)
+            if event is not None:
+                answer.handover = event
             return answer
         except TimeoutError:
             if answer is not None:
                 return answer
+            if event is not None:
+                return BrianoAnswer(text="", via="ws", handover=event)
             raise BrianoError(TIMEOUT, "No answer from Briano in time.") from None
         except BrianoError:
             raise
@@ -346,6 +402,8 @@ class BrianoClient:
         tool_calls = message.get("tool_calls")
         return BrianoAnswer(text=_content_text(message),
                             tool_calls=tool_calls if isinstance(tool_calls, list) else [],
+                            actions=_actions(message),
+                            skip_ai_answer=message.get("skip_ai_answer") is True,
                             via="ws")
 
     # --- one exchange ----------------------------------------------------------------------------
@@ -401,10 +459,13 @@ def answer_after_last_user(messages: list[dict], text: str) -> BrianoAnswer | No
         if (str(m.get("role") or "") == "assistant"
                 and str(m.get("status") or "completed").lower() == "completed"):
             body = _content_text(m)
-            if body:
+            actions = _actions(m)
+            if body or actions:
                 tool_calls = m.get("tool_calls")
                 return BrianoAnswer(text=body,
                                     tool_calls=tool_calls if isinstance(tool_calls, list) else [],
+                                    actions=actions,
+                                    skip_ai_answer=m.get("skip_ai_answer") is True,
                                     via="history")
     return None
 

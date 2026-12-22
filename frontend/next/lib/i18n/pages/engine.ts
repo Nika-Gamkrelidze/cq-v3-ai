@@ -92,6 +92,16 @@ export const en: Dict = {
   'eng.handoff.engine': 'Only Briano',
   'eng.handoff.engine.note': 'CQ does not hand over because of the customer\'s words or because of figures and promises. Briano has no hand-over signal of its own, so list below the phrase or tool name Briano uses when a person should take over. With nothing listed, a chat goes to a person only when Briano fails.',
   'eng.try.tools': 'Briano used: {names}',
+  'eng.try.rich': 'CQ would also send',
+  'eng.try.rich.choices': 'Buttons: {items}',
+  'eng.try.rich.cards': 'Cards: {items}',
+  'eng.try.rich.links': 'Links: {items}',
+  'eng.try.rich.form': 'Form: {title} ({n} fields)',
+  'eng.try.sent': 'Briano also sent: {types}',
+  'eng.try.dropped': 'Not passed on: {why}',
+  'eng.try.why.tool': 'Why: Briano called a hand-over tool.',
+  'eng.try.why.action': 'Why: Briano asked for a person (a hand-over action).',
+  'eng.try.why.skip': 'Why: Briano said the AI should not answer.',
 };
 
 export const ka: Dict = {
@@ -182,6 +192,16 @@ export const ka: Dict = {
   'eng.handoff.engine': 'მხოლოდ Briano',
   'eng.handoff.engine.note': 'CQ არ გადასცემს ჩატს მომხმარებლის სიტყვების ან თანხებისა და დაპირებების გამო. Briano-ს გადაცემის საკუთარი სიგნალი არ აქვს, ამიტომ ქვემოთ ჩაწერეთ ფრაზა ან ინსტრუმენტის სახელი, რომელსაც Briano იყენებს, როცა ადამიანმა უნდა გააგრძელოს. თუ არაფერია ჩაწერილი, ჩატი ადამიანთან მხოლოდ Briano-ს შეფერხებისას გადადის.',
   'eng.try.tools': 'Briano-მ გამოიყენა: {names}',
+  'eng.try.rich': 'CQ დამატებით გააგზავნიდა',
+  'eng.try.rich.choices': 'ღილაკები: {items}',
+  'eng.try.rich.cards': 'ბარათები: {items}',
+  'eng.try.rich.links': 'ბმულები: {items}',
+  'eng.try.rich.form': 'ფორმა: {title} ({n} ველი)',
+  'eng.try.sent': 'Briano-მ ასევე გამოგზავნა: {types}',
+  'eng.try.dropped': 'არ გადაეცა: {why}',
+  'eng.try.why.tool': 'მიზეზი: Briano-მ გამოიძახა გადაცემის ინსტრუმენტი.',
+  'eng.try.why.action': 'მიზეზი: Briano-მ ადამიანი მოითხოვა (გადაცემის ქმედება).',
+  'eng.try.why.skip': 'მიზეზი: Briano-მ თქვა, რომ AI-მ არ უნდა უპასუხოს.',
 };
 
 export const ru: Dict = {
@@ -272,4 +292,14 @@ export const ru: Dict = {
   'eng.handoff.engine': 'Только Briano',
   'eng.handoff.engine.note': 'CQ не передаёт чат из-за слов клиента или из-за сумм и обещаний. У Briano нет своего сигнала передачи, поэтому укажите ниже фразу или имя инструмента, которые Briano использует, когда должен подключиться человек. Если ничего не указано, чат переходит к человеку только при сбое Briano.',
   'eng.try.tools': 'Briano использовал: {names}',
+  'eng.try.rich': 'CQ также отправил бы',
+  'eng.try.rich.choices': 'Кнопки: {items}',
+  'eng.try.rich.cards': 'Карточки: {items}',
+  'eng.try.rich.links': 'Ссылки: {items}',
+  'eng.try.rich.form': 'Форма: {title} (полей: {n})',
+  'eng.try.sent': 'Briano также прислал: {types}',
+  'eng.try.dropped': 'Не передано: {why}',
+  'eng.try.why.tool': 'Причина: Briano вызвал инструмент передачи.',
+  'eng.try.why.action': 'Причина: Briano попросил человека (действие передачи).',
+  'eng.try.why.skip': 'Причина: Briano сообщил, что ИИ не должен отвечать.',
 };

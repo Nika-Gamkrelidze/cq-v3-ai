@@ -167,6 +167,12 @@ export const en: Dict = {
   'hl.set.invalid': 'Retention must be 1–365 days and the interval 5–300 seconds.',
 
   'kill.heading': 'Autopilot kill switch',
+  'cb.heading': 'Chat service address for hand-overs',
+  'cb.hint': 'Where CQ calls the chat service when a bot hands a chat to a person outside a customer message. Enter the chat service\u2019s address and the same integration key it uses toward CQ. The key is stored encrypted and is not shown again.',
+  'cb.url': 'Chat service address',
+  'cb.key': 'Integration key',
+  'cb.save': 'Save',
+  'cb.saved': 'Saved',
 
   'cred.heading': 'Chat connections',
   'cred.lead': 'One connection is one chat service. It may act only for the workspaces granted here, and its key is shown once — at creation and at rotation — then never again.',
@@ -624,6 +630,12 @@ export const ka: Dict = {
   'hl.set.invalid': 'შენახვის ვადა უნდა იყოს 1–365 დღე, ინტერვალი — 5–300 წამი.',
 
   'kill.heading': 'ავტოპილოტის ავარიული გამორთვა',
+  'cb.heading': 'ჩატის სერვისის მისამართი გადაცემებისთვის',
+  'cb.hint': 'სად უკავშირდება CQ ჩატის სერვისს, როცა ბოტი საუბარს ოპერატორს გადასცემს კლიენტის შეტყობინების გარეშე. ჩაწერეთ ჩატის სერვისის მისამართი და ის ინტეგრაციის გასაღები, რომელსაც ის CQ-სთან იყენებს. გასაღები დაშიფრულად ინახება და მეორედ აღარ ჩანს.',
+  'cb.url': 'ჩატის სერვისის მისამართი',
+  'cb.key': 'ინტეგრაციის გასაღები',
+  'cb.save': 'შენახვა',
+  'cb.saved': 'შენახულია',
 
   'cred.heading': 'ჩატის კავშირები',
   'cred.lead': 'ერთი კავშირი ერთი ჩატის სერვისია. ის მხოლოდ იმ სამუშაო სივრცეების სახელით მოქმედებს, რომლებზეც აქ წვდომა მიეცა, ხოლო მისი გასაღები მხოლოდ ერთხელ ჩანს — შექმნისას და როტაციისას — და მეტჯერ არასდროს.',
@@ -1077,6 +1089,12 @@ export const ru: Dict = {
   'hl.set.invalid': 'Срок хранения — от 1 до 365 дней, интервал — от 5 до 300 секунд.',
 
   'kill.heading': 'Аварийное отключение автопилота',
+  'cb.heading': 'Адрес чат-сервиса для передачи оператору',
+  'cb.hint': 'Куда CQ обращается к чат-сервису, когда бот передаёт чат оператору вне сообщения клиента. Укажите адрес чат-сервиса и тот же ключ интеграции, которым он пользуется при обращении к CQ. Ключ хранится в зашифрованном виде и повторно не показывается.',
+  'cb.url': 'Адрес чат-сервиса',
+  'cb.key': 'Ключ интеграции',
+  'cb.save': 'Сохранить',
+  'cb.saved': 'Сохранено',
 
   'cred.heading': 'Подключения чата',
   'cred.lead': 'Одно подключение — один чат-сервис. Он может действовать только от имени организаций, доступ к которым выдан здесь, а его ключ показывается один раз — при создании и при перевыпуске — и больше никогда.',

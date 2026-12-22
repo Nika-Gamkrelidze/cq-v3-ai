@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from ..db import pool
-from . import chat_metadata, secrets
+from . import chat_metadata, rich_reply, secrets
 
 log = logging.getLogger("cq")
 
@@ -56,6 +56,13 @@ SETTINGS_DEFAULTS: dict = {
     # "cq" | "engine" — see HANDOFF_MODES. Under "engine" neither CQ's escalation words nor
     # `commitment_policy` hand over; only `handoff_phrases` / `handoff_tools` (and failures) do.
     "handoff_mode": "cq",
+    # Interactive messages (docs/INTERACTIVE_MESSAGES.md): which block types of the engine's
+    # `actions` reach the customer (choices, cards, links, form — a form asks for personal data,
+    # so it is not in the default), which action types mean "a person should take over", and
+    # whether the flag `skip_ai_answer: true` means that too (its meaning is unconfirmed).
+    "rich_types": ["choices", "cards", "links"],
+    "handoff_actions": ["handoff"],
+    "handoff_on_skip": False,
     # Hosts whose links may reach the customer (and their subdomains). Every other URL is removed.
     "allowed_url_hosts": [],
     # True: every http(s) link the engine writes reaches the customer, whatever its host (the
@@ -161,6 +168,13 @@ def _number(value, field: str, lo: float, hi: float) -> float:
     return float(value)
 
 
+def _action_type(value, field: str) -> str:
+    v = str(value or "").strip().lower()
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", v):
+        raise ValueError(f"{field}: {value!r} is not an action type such as handoff")
+    return v
+
+
 def _locale(value, field: str) -> str:
     text = str(value or "").strip()
     if not _LOCALE_RE.fullmatch(text):
@@ -211,6 +225,21 @@ def validate_settings(settings) -> dict:
             out[key] = policy
         elif key == "allowed_url_hosts":
             out[key] = _str_list(value, f, item=lambda h: _host(h, f))
+        elif key == "rich_types":
+            if not isinstance(value, list) or any(not isinstance(v, str) for v in value):
+                raise ValueError(f"{f} must be a list such as [\"choices\", \"cards\"]")
+            types = [v.strip().lower() for v in value if v.strip()]
+            bad = sorted(set(types) - set(rich_reply.TYPES))
+            if bad:
+                raise ValueError(f"{f}: unknown type(s) {', '.join(bad)} "
+                                 f"(choose from {', '.join(rich_reply.TYPES)})")
+            out[key] = list(dict.fromkeys(types))
+        elif key == "handoff_actions":
+            out[key] = _str_list(value, f, item=lambda a: _action_type(a, f))
+        elif key == "handoff_on_skip":
+            if not isinstance(value, bool):
+                raise ValueError(f"{f} must be true or false")
+            out[key] = value
         elif key == "allow_all_links":
             if not isinstance(value, bool):
                 raise ValueError(f"{f} must be true or false")

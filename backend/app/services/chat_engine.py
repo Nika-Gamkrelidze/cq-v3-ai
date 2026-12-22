@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from . import briano, chat_engine_store, chat_metadata, chat_safety, llm
+from . import briano, chat_engine_store, chat_metadata, chat_safety, llm, rich_reply
 
 log = logging.getLogger("cq")
 
@@ -59,6 +59,10 @@ class EngineResult:
     via: str | None = None
     latency_ms: int = 0
     new_thread: bool = False
+    # Interactive items and the flag that came with the text (docs/INTERACTIVE_MESSAGES.md).
+    actions: list = field(default_factory=list)
+    skip_ai_answer: bool = False
+    handover: dict | None = None        # the bot's hand-over event (briano.parse_handover_event)
 
 
 def _now() -> datetime:
@@ -215,7 +219,9 @@ async def answer(engine: dict, *, client_id: str, conversation_id: str, text: st
                 new = True
                 got = await client.ask(loc, thread_id, text, deadline=deadline)
         result = EngineResult(True, text=got.text, tool_calls=got.tool_calls, via=got.via,
-                              new_thread=new)
+                              new_thread=new, actions=got.actions,
+                              skip_ai_answer=got.skip_ai_answer,
+                              handover=got.handover)
     except briano.BrianoError as exc:
         result = EngineResult(False, code=exc.code, message=_scrub(str(exc)))
         called = called and exc.code != BUSY
@@ -372,10 +378,16 @@ def tool_names(tool_calls) -> list[str]:
     return [n.strip().lower() for n in names if n.strip()]
 
 
-def handoff_signal(text: str, tool_calls, settings: dict) -> str | None:
-    """'phrase' | 'tool' when the engine's reply says a person should take over, else None.
-    Briano has no hand-over field, so the workspace lists the phrases (and tool names) that
-    mean it; until it does, only CQ's own escalation and commitment rules hand off."""
+def handoff_signal(text: str, tool_calls, settings: dict, actions=None,
+                   skip_ai_answer: bool = False, handover: dict | None = None) -> str | None:
+    """'phrase' | 'tool' | 'action' | 'skip' when the engine's reply says a person should take
+    over, else None. An `action` is an item of the reply's `actions` whose type the workspace
+    lists in `handoff_actions` (default `handoff`, docs/INTERACTIVE_MESSAGES.md); `skip` is the
+    flag `skip_ai_answer: true`, honoured only when the workspace set `handoff_on_skip`. The
+    workspace also lists the phrases and tool names that mean it, for an engine that has no
+    such field."""
+    if handover:
+        return "event"          # the bot's own hand-over event: always honoured
     low = (text or "").lower()
     for phrase in settings.get("handoff_phrases") or []:
         if phrase and phrase.lower() in low:
@@ -383,6 +395,13 @@ def handoff_signal(text: str, tool_calls, settings: dict) -> str | None:
     wanted = {str(t).strip().lower() for t in settings.get("handoff_tools") or [] if str(t).strip()}
     if wanted and wanted.intersection(tool_names(tool_calls)):
         return "tool"
+    kinds = {str(k).strip().lower() for k in (settings.get("handoff_actions")
+                                              or rich_reply.DEFAULT_HANDOFF_ACTIONS)}
+    for a in actions or []:
+        if isinstance(a, dict) and str(a.get("type") or "").strip().lower() in kinds:
+            return "action"
+    if skip_ai_answer and settings.get("handoff_on_skip"):
+        return "skip"
     return None
 
 
@@ -399,28 +418,48 @@ class ReplyVerdict:
     answered: bool
     hand_reason: str | None
     empty: bool = False
+    # `reply.rich` ({"version": 1, "blocks": [...]}) or None; `dropped` says why something the
+    # engine sent was not passed on, `seen` the types it sent (the operator's test chat shows both).
+    rich: dict | None = None
+    dropped: list = field(default_factory=list)
+    seen: list = field(default_factory=list)
 
 
 def reply_checks(raw: str, tool_calls, settings: dict, *, max_chars: int,
-                 notice: str) -> ReplyVerdict:
+                 notice: str, actions=None, skip_ai_answer: bool = False,
+                 handover: dict | None = None) -> ReplyVerdict:
     """CQ's checks on an engine reply — links, length, hand-over phrases/tools, commitments under
     the workspace's `commitment_policy` (an assurance hands off under every policy). The ONE
     place the rule lives: the public bot (`chat._engine_answer`) and the operator's test chat
     (`chat.preview_engine`) both call it, so the test shows what a customer would get."""
-    text = clean_reply(raw, allowed_hosts=settings.get("allowed_url_hosts"),
-                       max_chars=max_chars,
-                       allow_all_links=bool(settings.get("allow_all_links")))
+    hosts = list(settings.get("allowed_url_hosts") or [])
+    any_link = bool(settings.get("allow_all_links"))
+    if handover and not (raw or "").strip():
+        raw = str(handover.get("message") or "")     # the bot's closing words to the customer
+    rich = rich_reply.normalize(
+        actions, enabled_types=settings.get("rich_types", rich_reply.DEFAULT_TYPES),
+        handoff_actions=settings.get("handoff_actions", rich_reply.DEFAULT_HANDOFF_ACTIONS),
+        url_ok=lambda url: _allowed(url, hosts, any_link))
+    text = clean_reply(raw, allowed_hosts=hosts, max_chars=max_chars, allow_all_links=any_link)
+    if not text and rich.blocks:
+        # The engine sent only items: say them in words so every client has something to show.
+        text = clean_reply(rich_reply.fallback_text(rich.blocks), allowed_hosts=hosts,
+                           max_chars=max_chars, allow_all_links=any_link)
+    signal = handoff_signal(text, tool_calls, settings, actions, skip_ai_answer, handover)
     if not text:
-        return ReplyVerdict(notice, False, "engine_empty", empty=True)
+        # Nothing to say: a person takes over when the engine asked for one, else it is a failure.
+        return ReplyVerdict(notice, False,
+                            f"engine_handoff:{signal}" if signal else "engine_empty",
+                            empty=not signal, dropped=rich.dropped, seen=rich.seen)
     hand_reason = None
     answered = True
-    signal = handoff_signal(text, tool_calls, settings)
     if signal:
         hand_reason = f"engine_handoff:{signal}"
     if engine_decides(settings):
         # The insurer's own agent decides when a person takes over: CQ's figure and promise
-        # rules do not hand over (nor withhold) — only the engine's listed phrases and tools.
-        return ReplyVerdict(text, answered, hand_reason)
+        # rules do not hand over (nor withhold) — only the engine's own signals.
+        return ReplyVerdict(text, answered, hand_reason, rich=rich.payload(),
+                            dropped=rich.dropped, seen=rich.seen)
     labels = commitment_labels(text)
     policy = str(settings.get("commitment_policy") or "handoff")
     flagged = ([lb for lb in labels if lb in chat_safety.NEVER_FROM_KB]
@@ -429,7 +468,8 @@ def reply_checks(raw: str, tool_calls, settings: dict, *, max_chars: int,
         hand_reason = hand_reason or f"commitment:{flagged[0]}"
         if policy == "withhold":
             text, answered = notice, False
-    return ReplyVerdict(text, answered, hand_reason)
+    return ReplyVerdict(text, answered, hand_reason, rich=rich.payload() if answered else None,
+                        dropped=rich.dropped, seen=rich.seen)
 
 
 # --- the operator's test chat (no customer, no stored conversation) --------------------------------
@@ -462,7 +502,9 @@ async def try_answer(engine: dict, *, thread_id: str | None, text: str,
             new = True
             got = await client.ask(loc, thread_id, text, deadline=deadline)
         result = EngineResult(True, text=got.text, tool_calls=got.tool_calls, via=got.via,
-                              new_thread=new)
+                              new_thread=new, actions=got.actions,
+                              skip_ai_answer=got.skip_ai_answer,
+                              handover=got.handover)
     except briano.BrianoError as exc:
         result = EngineResult(False, code=exc.code, message=briano.redact(str(exc), token))
         if exc.code not in _NOT_POSTED:

@@ -143,6 +143,15 @@ async def upsert_conversation(
         ))
 
 
+async def find_conversation(client_id: str, external_ref: str) -> str | None:
+    """The mirror row's uuid for this workspace's chat, or None (never creates one)."""
+    async with pool().acquire() as conn:
+        value = await conn.fetchval(
+            "SELECT id FROM chat_conversations WHERE client_id = $1::uuid AND external_ref = $2",
+            client_id, external_ref)
+    return str(value) if value else None
+
+
 async def set_custom(client_id: str, conversation_id: str, custom: dict) -> None:
     """Replace the conversation's stored custom parameters (`metadata->'custom'`; {} clears).
     The parameters a Briano workspace sends on are already removed (chat_metadata.split)."""
