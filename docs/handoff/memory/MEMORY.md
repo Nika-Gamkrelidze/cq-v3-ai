@@ -1,0 +1,13 @@
+- [No push without Nika](no-push-without-nika.md) — never git push any repo without Nika's explicit OK for that push; commit locally, then ask
+- [Production deploy](prod-deploy.md) — https://ai.communiq.ge on 217.147.236.219, push-to-main auto-deploys, SSH needs CQ VPN
+- [The LLM chokepoint](llm-chokepoint.md) — all Claude traffic goes through services/llm.py; tenant overrides and usage attribution live only there
+- [Local toolchain on Windows](local-toolchain-windows.md) — long-path venv workaround (subst), no local DB, how to run tests/build
+- [CRM analyser](crm-analyser.md) — built 2026-11-03, live since 2026-11-08; next: turn customers' CRM field lists into import files per docs/CRM_FORMS.md
+- [Briano answer engine](briano-answer-engine.md) — deployed 2026-11-29, off everywhere; first real test 2026-12-04 in the GPI workspace (dev server, answers 15-35 s)
+- [Ask the KB](ask-the-kb.md) — live 2026-12-01 (f28b87d); TBC Pay kb:ask connection created; key page built; TBC Pay side waits for the TBCPAY session
+- [Bulk analysis](bulk-analysis.md) — batch-price bulk analysis, deployed 2026-12-02 (7921c8d); Irao session building the first API client
+- [Call reports](call-reports.md) — embedded report for tenant apps; redesigned 2026-12-08: settings in CQ's widget, Irao = one setting + nightly sender; CQ 3b4ad34 deployed, Irao a3ef8ad pushed (Nika deploys)
+- [Georgian tone words](georgian-tone-words.md) — impolite = უხეში (Nika's choice), rude = ძალიან უხეში; never უზრდელი
+- [Guide style](guide-style.md) — guides: no company names (universal), no long dashes, simple natural Georgian
+- [GPI backfill](gpi-backfill.md) — send missed days again + CRM form in the report, built 2026-12-21, CQ aaf8df1 (backfill + CQ-side retry) not pushed, GPI uncommitted; cause of the 14-21 Dec stop still open
+- [Bot events](bot-events.md) — metadata + handover event + interactive answers on main (e9f7d37); SwiftChat side not live; TTS per-request limit fc5f640 unpushed
