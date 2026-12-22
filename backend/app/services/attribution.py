@@ -28,6 +28,8 @@ _actor: ContextVar[str | None] = ContextVar("cq_llm_actor", default=None)
 _job_id: ContextVar[str | None] = ContextVar("cq_llm_job_id", default=None)
 _summary_id: ContextVar[str | None] = ContextVar("cq_llm_summary_id", default=None)
 _client_ip: ContextVar[str | None] = ContextVar("cq_llm_client_ip", default=None)
+_origin: ContextVar[str | None] = ContextVar("cq_llm_origin", default=None)
+_run_id: ContextVar[str | None] = ContextVar("cq_llm_run_id", default=None)
 
 
 def set_actor(actor: str | None) -> None:
@@ -67,6 +69,25 @@ def set_ip(ip: str | None) -> None:
     and therefore no address."""
     ip = (ip or "").strip()
     _client_ip.set(ip if ip and ip != "unknown" else None)
+
+
+def set_origin(origin: str | None) -> None:
+    """How the work arrived (`usage.ORIGINS`): set per request by `resolve_principal`, and by a
+    bulk item for the run it belongs to. None clears; `llm._record` then writes 'background'."""
+    _origin.set(origin or None)
+
+
+def current_origin() -> str | None:
+    return _origin.get()
+
+
+def set_run(run_id) -> None:
+    """The bulk run (`bulk_runs.id`) the work in flight belongs to, or None."""
+    _run_id.set(str(run_id) if run_id else None)
+
+
+def current_run() -> str | None:
+    return _run_id.get()
 
 
 def current_ip() -> str | None:

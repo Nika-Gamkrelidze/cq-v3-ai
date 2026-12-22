@@ -67,6 +67,7 @@ const COLS: Record<CallCol, ColDef> = {
     cell: (r, c) => (
       <>
         <div style={{ whiteSpace: 'nowrap' }} title={r.actor ?? undefined}>{whoLabel(c.t, r.actor)}</div>
+        {r.origin ? <div className="hint" style={{ whiteSpace: 'nowrap' }}>{c.t(`usage.origin.${r.origin}`)}</div> : null}
         {r.client_ip ? (
           <div className="hint" style={{ whiteSpace: 'nowrap' }}>
             {c.onIp && c.activeIp !== r.client_ip ? (

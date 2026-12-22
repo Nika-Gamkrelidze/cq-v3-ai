@@ -6,6 +6,7 @@ import { readSession } from '@/lib/session';
 import { useHashNav, userMove } from '@/lib/useHashNav';
 import { useI18n } from '@/lib/useI18n';
 import FilterBar from './Filters';
+import FeaturesTab from './FeaturesTab';
 import LedgerTab from './LedgerTab';
 import { isLedgerView, usagePlace, type LedgerView } from './logic';
 import OverviewTab from './OverviewTab';
@@ -35,6 +36,7 @@ import { EMPTY_FILTERS, type Filters, type TabProps } from './types';
 
 const TABS = [
   { key: 'overview', label: 'usage.tab.overview' },
+  { key: 'features', label: 'usage.tab.features' },
   { key: 'calls', label: 'usage.tab.calls' },
   { key: 'prices', label: 'um.tab.prices' },
 ] as const;
@@ -171,6 +173,7 @@ export default function UsagePage() {
             reading; what must survive a tab switch — the filters — lives up here. */}
         <section id="usage-panel">
           {tab === 'overview' ? <OverviewTab {...props} /> : null}
+          {tab === 'features' ? <FeaturesTab {...props} /> : null}
           {tab === 'calls' ? <LedgerTab {...props} view={view} onView={chooseView} /> : null}
           {tab === 'prices' ? <PricesTab t={t} /> : null}
         </section>

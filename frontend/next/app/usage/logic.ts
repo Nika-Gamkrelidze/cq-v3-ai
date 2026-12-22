@@ -19,7 +19,7 @@ export function usageQuery(
   } else {
     p.set('window', f.window);
   }
-  for (const k of ['client_id', 'group', 'provider', 'model', 'capability', 'status', 'ip'] as const) {
+  for (const k of ['client_id', 'group', 'provider', 'model', 'capability', 'status', 'ip', 'origin', 'run_id'] as const) {
     if (f[k]) p.set(k, f[k]);
   }
   for (const [k, v] of Object.entries(extra)) {
@@ -135,7 +135,7 @@ export type LedgerView = 'call' | 'recording' | 'conversation';
 export const LEDGER_VIEWS: readonly LedgerView[] = ['call', 'recording', 'conversation'];
 export const isLedgerView = (v: unknown): v is LedgerView => LEDGER_VIEWS.includes(v as LedgerView);
 
-export type UsageTab = 'overview' | 'calls' | 'prices';
+export type UsageTab = 'overview' | 'features' | 'calls' | 'prices';
 
 /** A view's name, from the address, a `?tab=` link or the tab remembered from last time, as
     the screen it is today. The two old names open the call list drawn their way, so a bookmark
@@ -144,6 +144,7 @@ export type UsageTab = 'overview' | 'calls' | 'prices';
 export function usagePlace(name: string | null | undefined): { tab: UsageTab; view?: LedgerView } | null {
   switch (name) {
     case 'overview': return { tab: 'overview' };
+    case 'features': return { tab: 'features' };
     case 'prices': return { tab: 'prices' };
     case 'calls': return { tab: 'calls' };
     case 'recordings': return { tab: 'calls', view: 'recording' };

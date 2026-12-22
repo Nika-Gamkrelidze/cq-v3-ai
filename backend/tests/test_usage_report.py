@@ -329,7 +329,7 @@ CALL_KEYS = {
     "cache_creation_tokens", "total_tokens", "audio_seconds", "characters", "latency_ms", "ok",
     "byo", "actor", "client_ip", "job_id", "filename", "conversation_id", "conversation_ref", "channel",
     "turn_id", "turn_role", "turn_preview", "summary_id", "cost_usd", "billed_usd", "markup_pct",
-    "price_id"}
+    "price_id", "origin", "run_id"}
 
 
 def test_call_rows_carry_their_recording_and_question(api, seeded):

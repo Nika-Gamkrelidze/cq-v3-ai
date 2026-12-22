@@ -259,8 +259,23 @@ def _remember(principal: Principal) -> Principal:
     load meter can attribute the request's wall time to a tenant without the dependency graph.
     """
     attribution.set_actor(principal.audit_actor)
+    attribution.set_origin(origin_of(principal))
     _principal.set(principal)
     return principal
+
+
+def origin_of(principal: Principal) -> str:
+    """How this request's AI work arrived, for `llm_usage.origin` (the vocabulary is
+    `usage.ORIGINS`). A bulk item overrides it for the run it belongs to."""
+    if principal.kind == "anonymous":
+        return "public"
+    if principal.kind == "superadmin" or principal.is_operator:
+        return "operator"
+    if principal.kind == "integration":
+        return "bot"
+    if principal.via == "apikey":
+        return "api"
+    return "app"
 
 
 async def resolve_principal(

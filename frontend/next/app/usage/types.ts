@@ -21,6 +21,12 @@ export const CHAT_FEATURES = ['triage', 'autopilot', 'handoff', 'copilot'] as co
 
 export const CAPABILITIES = ['llm', 'stt', 'tts', 'voice_tone'] as const;
 
+/** How the work arrived (`llm_usage.origin`, `usage.ORIGINS` on the server), in table order. */
+export const ORIGINS = [
+  'app', 'api', 'operator', 'public', 'bot', 'bulk_now', 'bulk_economy',
+  'report_intake', 'report_rescore', 'background', 'unknown',
+] as const;
+
 export const WINDOWS = ['24h', '7d', '30d', '90d', 'custom'] as const;
 export type UsageWindow = typeof WINDOWS[number];
 
@@ -88,6 +94,9 @@ export interface CallRow {
   billed_usd: number | null;
   markup_pct: number | null;
   price_id: string | null;
+  /** How the work arrived (one of ORIGINS) and the bulk run it belonged to, if any. */
+  origin?: string;
+  run_id?: string | null;
 }
 
 /** A paginated, server-sorted list. */
@@ -110,6 +119,7 @@ export interface Facets {
   providers: string[];
   models: string[];
   capabilities: string[];
+  origins?: string[];
   actors: string[];
 }
 
@@ -127,6 +137,7 @@ export interface Overview {
   by_group: (Totals & { group: Group })[];
   by_feature: (Totals & { feature: string; group: Group })[];
   by_provider: (Totals & { provider: string })[];
+  by_origin?: (Totals & { origin: string })[];
   by_model: (Totals & { provider: string; model: string; capability: string })[];
   by_user: (Totals & { actor: string; client_id: string | null; name: string })[];
   /** Per caller address. `kinds` = who used it: anonymous | user | tenant | superadmin | integration. */
@@ -226,12 +237,57 @@ export interface Filters {
   status: '' | 'ok' | 'failed';
   /** One caller address, exact. Typed in the filter bar, or arrived as /usage?ip=… */
   ip: string;
+  /** How the work arrived, one of ORIGINS. */
+  origin: string;
+  /** One bulk run (picked in Cost by feature's run list). */
+  run_id: string;
 }
 
 export const EMPTY_FILTERS: Filters = {
   window: '30d', from: '', to: '', client_id: '', group: '', provider: '', model: '',
-  capability: '', status: '', ip: '',
+  capability: '', status: '', ip: '', origin: '', run_id: '',
 };
+
+/* ---- Cost by feature (`GET /admin/usage/features`, `/admin/usage/runs`) -------------------- */
+
+export interface FeatureLine {
+  feature: string; calls: number; failed: number; priced_calls: number; unpriced_calls: number;
+  cost_usd: number; billed_usd: number; share_pct: number | null;
+  avg_cost_per_call: number | null; cost_per_audio_minute: number | null;
+}
+
+export interface FeatureGroupRow {
+  group: Group; rank: number; calls: number; failed: number; priced_calls: number;
+  unpriced_calls: number; cost_usd: number; billed_usd: number; margin_usd: number;
+  share_pct: number | null; avg_cost_per_call: number | null; total_tokens: number;
+  recordings: number | null; calls_per_recording: number | null;
+  cost_per_audio_minute: number | null;
+  cost_per_recording?: { avg: number | null; median: number | null; p95: number | null };
+  features: FeatureLine[];
+}
+
+export interface FeatureReport {
+  window: string; from: string; to: string;
+  totals: {
+    calls: number; priced_calls: number; unpriced_calls: number; cost_usd: number;
+    billed_usd: number; margin_usd: number; audio_minutes: number;
+    recordings_transcribed: number; cost_per_audio_minute: number | null;
+  };
+  per_recording: { recordings: number; avg: number | null; median: number | null; p95: number | null };
+  groups: FeatureGroupRow[];
+  unpriced_models: { provider: string; model: string; calls: number }[];
+}
+
+export interface RunRow {
+  run_id: string; name: string | null; origin: string; run_origin: string; mode: string;
+  intake_day: string | null; backfill_day: string | null; status: string;
+  run_created_at: string; client_id: string; tenant_name: string | null;
+  files: number; calls: number; recordings: number; unpriced_calls: number;
+  cost_usd: number; billed_usd: number; total_tokens: number; audio_seconds: number;
+  last_call: string; cost_per_recording: number | null; cost_per_audio_minute: number | null;
+}
+
+export interface RunsReport { rows: RunRow[]; truncated: boolean; sort: string }
 
 export type T = (key: string, vars?: Record<string, string | number>) => string;
 

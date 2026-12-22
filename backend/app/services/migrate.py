@@ -175,6 +175,9 @@ async def run_startup_migrations() -> list[str]:
         # visitors.sql: the caller's address on usage rows, sign-in history, per-address
         # rules for anonymous visitors. Adds a column to llm_usage, so BEFORE pricing.sql.
         await _apply(conn, "visitors.sql")
+        # usage_origin.sql: where each AI call came from and which bulk run it belonged to
+        # (llm_usage.origin / run_id). Adds columns to llm_usage, so BEFORE pricing.sql.
+        await _apply(conn, "usage_origin.sql")
         # pricing.sql: the price list, the billing markup, and each call's cost stored on
         # llm_usage by trigger. LAST, always: its costing function takes the llm_usage row
         # type, so every column it reads must already exist.

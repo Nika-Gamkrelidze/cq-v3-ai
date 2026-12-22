@@ -356,7 +356,8 @@ async def tick() -> int:
     async with pool().acquire() as conn:
         rows = await conn.fetch(
             """SELECT i.id, i.run_id, i.client_id, i.job_id, i.filename, i.status, i.checks,
-                      r.mode, r.checks AS run_checks, r.user_id, r.role, r.created_by
+                      r.mode, r.origin AS run_origin, r.checks AS run_checks, r.user_id, r.role,
+                      r.created_by
                  FROM bulk_items i JOIN bulk_runs r ON r.id = i.run_id
                 WHERE r.status = 'running'
                   AND i.status IN ('queued', 'transcribing', 'checking')
@@ -374,6 +375,16 @@ async def tick() -> int:
             _tasks[key] = asyncio.create_task(_run_item(dict(row)), name=f"bulk:{key}")
             started += 1
     return started
+
+
+def run_origin(item: dict) -> str:
+    """`llm_usage.origin` for the work of one bulk item (usage.ORIGINS)."""
+    kind = item.get("run_origin")
+    if kind == "intake":
+        return "report_intake"
+    if kind == "rescore":
+        return "report_rescore"
+    return "bulk_economy" if item.get("mode") == "economy" else "bulk_now"
 
 
 def _principal(item: dict) -> Principal:
@@ -481,6 +492,10 @@ async def _run_item(item: dict) -> None:
     principal = _principal(item)
     attribution.set_job(job_id)
     attribution.set_actor(principal.audit_actor)
+    # Costed as the way the run was run, whoever started it: the report's nightly intake and
+    # its rescore are their own origins, a workspace or API run is Now or Economy.
+    attribution.set_origin(run_origin(item))
+    attribution.set_run(item.get("run_id"))
     try:
         job = await _job(job_id)
         if job is None:

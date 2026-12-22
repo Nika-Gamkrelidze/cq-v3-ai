@@ -6,7 +6,7 @@ import { apiGet } from '@/lib/session';
 import { usageQuery } from './logic';
 import { groupLabel } from './parts';
 import {
-  CAPABILITIES, EMPTY_FILTERS, GROUPS, WINDOWS,
+  CAPABILITIES, EMPTY_FILTERS, GROUPS, ORIGINS, WINDOWS,
   type Facets, type Filters, type Overview, type TabProps, type UsageWindow,
 } from './types';
 
@@ -40,7 +40,7 @@ export function loadOverview(query: string, signal: AbortSignal): Promise<Overvi
 }
 
 /** The narrowing filters — everything but the period. */
-const NARROWING = ['client_id', 'group', 'provider', 'model', 'capability', 'status', 'ip'] as const;
+const NARROWING = ['client_id', 'group', 'provider', 'model', 'capability', 'status', 'ip', 'origin', 'run_id'] as const;
 
 /** YYYY-MM-DD in UTC, the day the server's `from`/`to` mean. */
 const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -100,9 +100,15 @@ export default function FilterBar({ filters, onFilter, t }: TabProps): JSX.Eleme
           .map(c => ({ value: c, label: t(`usage.cap.${c}`) })),
         filters.capability, filters.capability ? t(`usage.cap.${filters.capability}`) : '',
       )],
+      origin: [all, ...keep(
+        [...(f?.origins ?? [])]
+          .sort((a, b) => rank(ORIGINS)(a) - rank(ORIGINS)(b))
+          .map(o => ({ value: o, label: t(`usage.origin.${o}`) })),
+        filters.origin, filters.origin ? t(`usage.origin.${filters.origin}`) : '',
+      )],
       status: [all, { value: 'ok', label: t('usage.status.ok') }, { value: 'failed', label: t('usage.status.failed') }],
     };
-  }, [facets, filters.client_id, filters.group, filters.provider, filters.model, filters.capability, t]);
+  }, [facets, filters.client_id, filters.group, filters.provider, filters.model, filters.capability, filters.origin, t]);
 
   const setWindow = (v: string) => {
     const w = v as UsageWindow;
@@ -169,6 +175,10 @@ export default function FilterBar({ filters, onFilter, t }: TabProps): JSX.Eleme
           <Select id={id('capability')} value={filters.capability} options={options.capability}
             onChange={v => onFilter({ capability: v })} />
         </Field>
+        <Field id={id('origin')} label={t('usage.filter.origin')}>
+          <Select id={id('origin')} value={filters.origin} options={options.origin}
+            onChange={v => onFilter({ origin: v })} />
+        </Field>
         <Field id={id('status')} label={t('usage.filter.status')}>
           <Select id={id('status')} value={filters.status} options={options.status}
             onChange={v => onFilter({ status: v as Filters['status'] })} />
@@ -177,6 +187,14 @@ export default function FilterBar({ filters, onFilter, t }: TabProps): JSX.Eleme
           <IpInput id={id('ip')} value={filters.ip} placeholder={t('usage.filter.ip.ph')}
             onCommit={v => onFilter({ ip: v })} />
         </Field>
+        {filters.run_id ? (
+          <div style={{ flex: '0 0 auto' }}>
+            <span className="pill ready" title={filters.run_id}>
+              {t('usage.run.chip', { id: filters.run_id.slice(0, 8) })}
+            </span>{' '}
+            <button type="button" className="ghost" onClick={() => onFilter({ run_id: '' })}>{t('usage.run.clear')}</button>
+          </div>
+        ) : null}
         {narrowed ? (
           <div style={{ flex: '0 0 auto' }}>
             <button type="button" className="ghost" onClick={clear}>{t('usage.filter.clear')}</button>

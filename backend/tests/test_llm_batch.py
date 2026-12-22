@@ -176,10 +176,12 @@ def test_a_scoped_call_waits_for_its_batch_and_is_recorded_once_at_batch_price(a
     assert (sent, answered) == (2, 2) and len(adapter.submitted) == 1
     assert out == [{"n": 5}, {"n": 2}] and again == {"n": 5}
     rows = sql(lambda c: c.fetch(
-        "SELECT batch, ok, input_tokens, output_tokens FROM llm_usage "
+        "SELECT batch, ok, input_tokens, output_tokens, origin FROM llm_usage "
         "WHERE client_id = $1 AND feature = 'bt_check'", uuid.UUID(client)))
     assert len(rows) == 2, "one usage row per answer, none for the replay"
     assert all(r["batch"] and r["ok"] and r["input_tokens"] == 1000 for r in rows)
+    # Written by the worker long after the request: the origin was stored with the request.
+    assert all(r["origin"] == "bulk_economy" for r in rows)
 
 
 def test_a_live_reader_inside_the_scope_is_called_live(api, fake):
@@ -286,3 +288,4 @@ def test_a_batch_call_costs_the_price_minus_the_batch_discount(api, seed):
     assert float(live) == pytest.approx(3 + 1.5)          # 1M in x $3 + 100k out x $15
     assert float(batch) == pytest.approx(4.5 * 0.5)
     assert float(quarter_off) == pytest.approx(4.5 * 0.75)
+

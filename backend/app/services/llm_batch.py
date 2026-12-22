@@ -91,8 +91,8 @@ def request_key(client_id: str, job_id: str | None, feature: str, provider: str,
 _INSERT_SQL = """
     INSERT INTO llm_batch_requests
         (request_key, client_id, job_id, summary_id, feature, actor, provider, connection_id,
-         byo, model, tool_name, max_tokens, params)
-    VALUES ($1, $2, $3::uuid, $4::uuid, $5, $6, $7, $8::uuid, $9, $10, $11, $12, $13::jsonb)
+         byo, model, tool_name, max_tokens, params, origin, run_id)
+    VALUES ($1, $2, $3::uuid, $4::uuid, $5, $6, $7, $8::uuid, $9, $10, $11, $12, $13::jsonb, $14, $15::uuid)
     ON CONFLICT (request_key) DO NOTHING
 """
 
@@ -117,7 +117,8 @@ async def call(res, adapter, *, feature: str, client_id: str, actor: str | None,
             _INSERT_SQL, key, client_id, _uuid_or_none(job),
             _uuid_or_none(attribution.current_summary()), feature, actor or ctx_actor,
             res.provider, _uuid_or_none(res.connection_id), bool(res.byo), res.model or "",
-            tool["name"], int(max_tokens), json.dumps(params, ensure_ascii=False))
+            tool["name"], int(max_tokens), json.dumps(params, ensure_ascii=False),
+            attribution.current_origin() or "bulk_economy", _uuid_or_none(attribution.current_run()))
         row = await conn.fetchrow(
             "SELECT id, status, result, error FROM llm_batch_requests WHERE request_key = $1", key)
         if row["status"] == "error":
@@ -315,7 +316,7 @@ async def poll() -> int:
                 continue
             rows = await conn.fetch(
                 """SELECT id, client_id, job_id, summary_id, feature, actor, provider,
-                          connection_id, byo, model, tool_name, created_at
+                          connection_id, byo, model, tool_name, created_at, origin, run_id
                      FROM llm_batch_requests WHERE batch_id = $1 AND status = 'submitted'""",
                 b["id"])
             if status == "failed":
@@ -360,7 +361,8 @@ async def _store_results(b, res, adapter, rows) -> int:
                         summary_id=str(row["summary_id"]) if row["summary_id"] else None,
                         byo=bool(row["byo"]), provider=row["provider"],
                         connection_id=str(row["connection_id"]) if row["connection_id"] else None,
-                        batch=True)
+                        batch=True, origin=row["origin"] or "bulk_economy",
+                        run_id=str(row["run_id"]) if row["run_id"] else None)
             _wake(str(row["id"]))
         missing = [r["id"] for cid, r in by_cid.items() if cid not in seen]
         if missing:

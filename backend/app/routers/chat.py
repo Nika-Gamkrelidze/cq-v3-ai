@@ -772,6 +772,7 @@ async def stream(request: Request, ticket: str = Query(...)):
     # the spelling is `Principal.audit_actor`'s, so these rows group with the ones `/turns` wrote.
     if payload.get("integration_id"):
         attribution.set_actor(f"integration:{payload['integration_id']}")
+        attribution.set_origin("bot")
 
     row = await chat_store.get_suggestion(client_id, suggest_ref)
     if row is None:

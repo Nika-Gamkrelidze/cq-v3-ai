@@ -229,6 +229,7 @@ const PLATFORM_GROUPS: NavNode[] = [
   ]),
   g('usage', 'nav.usage', 'chart', [
     n('usage/overview', 'usage.tab.overview'),
+    n('usage/features', 'usage.tab.features'),
     n('usage/calls', 'usage.tab.calls'),
     n('usage/prices', 'um.tab.prices'),
   ]),

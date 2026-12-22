@@ -188,7 +188,8 @@ def _record(*, feature: str, client_id: str | None, integration_id: str | None, 
             capability: str = "llm", conversation_id: str | None = None,
             turn_id: str | None = None, suggest_ref: str | None = None,
             summary_id: str | None = None, audio_seconds: float | None = None,
-            characters: int | None = None, batch: bool = False) -> None:
+            characters: int | None = None, batch: bool = False,
+            origin: str | None = None, run_id: str | None = None) -> None:
     """Fire-and-forget one `llm_usage` row. Accounting must never fail a turn.
 
     Deliberately not awaited and deliberately not holding a pool connection across the LLM
@@ -251,6 +252,8 @@ def _record(*, feature: str, client_id: str | None, integration_id: str | None, 
         int(characters) if characters is not None else None,
         bool(batch),
         attribution.current_ip(),
+        origin or attribution.current_origin() or "background",
+        _uuid_or_none(run_id or attribution.current_run()),
     )
     try:
         task = asyncio.create_task(_write_usage(row))
@@ -331,10 +334,10 @@ async def _write_usage(row: tuple) -> None:
                                        actor, job_id, byo, provider, connection_id,
                                        capability, conversation_id, turn_id, suggest_ref,
                                        summary_id, audio_seconds, characters, batch,
-                                       client_ip)
+                                       client_ip, origin, run_id)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::uuid, $13, $14,
                         $15::uuid, $16, $17::uuid, $18::uuid, $19, $20::uuid, $21, $22, $23,
-                        $24)
+                        $24, $25, $26::uuid)
                 """, *row)
     except Exception as exc:  # noqa: BLE001 — cost accounting can never break a turn
         log.warning("llm_usage write failed: %s", exc)

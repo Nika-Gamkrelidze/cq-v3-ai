@@ -12,8 +12,9 @@ sentence and never reaches SQL; sort keys are whitelisted inside the service mod
 import uuid
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 
-from ..services import price_lookup, pricing, usage, usage_drill, usage_report
+from ..services import price_lookup, pricing, usage, usage_cost, usage_drill, usage_report
 from .admin import require_admin
 
 router = APIRouter(prefix="/admin/usage", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -22,14 +23,21 @@ router = APIRouter(prefix="/admin/usage", tags=["admin"], dependencies=[Depends(
 def _filter(window: str | None, from_: str | None, to: str | None, client_id: str | None,
             group: str | None, feature: str | None, capability: str | None,
             provider: str | None, model: str | None, actor: str | None, status: str | None,
-            q: str | None, ip: str | None = None) -> usage.UsageFilter:
+            q: str | None, ip: str | None = None, origin: str | None = None,
+            run_id: str | None = None) -> usage.UsageFilter:
     try:
         return usage.parse_filter(window=window, from_=from_, to=to, client_id=client_id,
                                   group=group, feature=feature, capability=capability,
                                   provider=provider, model=model, actor=actor, status=status,
-                                  q=q, ip=ip)
+                                  q=q, ip=ip, origin=origin, run_id=run_id)
     except usage.FilterError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _extra(origin: str | None = None, run_id: str | None = None) -> dict:
+    """The two filters added with db/usage_origin.sql, shared by every filtered route: how the
+    work arrived (`usage.ORIGINS`) and one bulk run."""
+    return {"origin": origin, "run_id": run_id}
 
 
 def _uuid(value: str, what: str) -> str:
@@ -48,12 +56,12 @@ async def overview(window: str | None = None, from_: str | None = _FROM, to: str
                    client_id: str | None = None, group: str | None = None,
                    feature: str | None = None, capability: str | None = None,
                    provider: str | None = None, model: str | None = None,
-                   actor: str | None = None, ip: str | None = None,
+                   actor: str | None = None, ip: str | None = None, x: dict = Depends(_extra),
                    status: str | None = None):
     """Totals, the breakdowns (workspace, analyser, feature, provider, model, user), a time
     series, and the facets the filter bar offers."""
     f = _filter(window, from_, to, client_id, group, feature, capability, provider, model,
-                actor, status, None, ip)
+                actor, status, None, ip, **x)
     return await usage_report.overview(f)
 
 
@@ -62,14 +70,77 @@ async def calls(window: str | None = None, from_: str | None = _FROM, to: str | 
                 client_id: str | None = None, group: str | None = None,
                 feature: str | None = None, capability: str | None = None,
                 provider: str | None = None, model: str | None = None,
-                actor: str | None = None, ip: str | None = None,
+                actor: str | None = None, ip: str | None = None, x: dict = Depends(_extra),
                 status: str | None = None, q: str | None = None,
                 sort: str | None = None, dir: str | None = None,
                 limit: int = usage.DEFAULT_LIMIT, offset: int = 0):
     """One row per AI call, filtered, sorted and paginated."""
     f = _filter(window, from_, to, client_id, group, feature, capability, provider, model,
-                actor, status, q, ip)
+                actor, status, q, ip, **x)
     return await usage_report.calls(f, sort=sort, dir_=dir, limit=limit, offset=offset)
+
+
+@router.get("/features")
+async def features(window: str | None = None, from_: str | None = _FROM, to: str | None = None,
+                   client_id: str | None = None, group: str | None = None,
+                   feature: str | None = None, capability: str | None = None,
+                   provider: str | None = None, model: str | None = None,
+                   actor: str | None = None, ip: str | None = None,
+                   status: str | None = None, x: dict = Depends(_extra)):
+    """What each analyser (and feature in it) really costs: share of the total, cost per call,
+    per recording (average, median, 95th percentile) and per audio minute, biggest first."""
+    f = _filter(window, from_, to, client_id, group, feature, capability, provider, model,
+                actor, status, None, ip, **x)
+    return await usage_cost.by_feature(f)
+
+
+@router.get("/runs")
+async def runs(window: str | None = None, from_: str | None = _FROM, to: str | None = None,
+               client_id: str | None = None, group: str | None = None,
+               feature: str | None = None, capability: str | None = None,
+               provider: str | None = None, model: str | None = None,
+               actor: str | None = None, ip: str | None = None,
+               status: str | None = None, sort: str | None = None,
+               x: dict = Depends(_extra)):
+    """The bulk runs (workspace, API, report intake, rescore) with what each cost."""
+    f = _filter(window, from_, to, client_id, group, feature, capability, provider, model,
+                actor, status, None, ip, **x)
+    return await usage_cost.runs(f, sort=sort)
+
+
+def _csv_response(chunks, name: str) -> StreamingResponse:
+    return StreamingResponse(chunks, media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                      "Cache-Control": "no-store"})
+
+
+@router.get("/calls.csv")
+async def calls_csv(window: str | None = None, from_: str | None = _FROM, to: str | None = None,
+                    client_id: str | None = None, group: str | None = None,
+                    feature: str | None = None, capability: str | None = None,
+                    provider: str | None = None, model: str | None = None,
+                    actor: str | None = None, ip: str | None = None,
+                    status: str | None = None, x: dict = Depends(_extra)):
+    """The filtered call log as a CSV file (newest first, at most
+    `usage_cost.MAX_EXPORT_ROWS` rows; the caller's address is not exported)."""
+    f = _filter(window, from_, to, client_id, group, feature, capability, provider, model,
+                actor, status, None, ip, **x)
+    return _csv_response(usage_cost.calls_csv(f), "ai-usage-calls.csv")
+
+
+@router.get("/features.csv")
+async def features_csv(window: str | None = None, from_: str | None = _FROM,
+                       to: str | None = None, client_id: str | None = None,
+                       group: str | None = None, feature: str | None = None,
+                       capability: str | None = None, provider: str | None = None,
+                       model: str | None = None, actor: str | None = None,
+                       ip: str | None = None, status: str | None = None,
+                       x: dict = Depends(_extra)):
+    """The cost-by-feature table as a CSV file."""
+    f = _filter(window, from_, to, client_id, group, feature, capability, provider, model,
+                actor, status, None, ip, **x)
+    return _csv_response(iter([usage_cost.features_csv(await usage_cost.by_feature(f))]),
+                         "ai-cost-by-feature.csv")
 
 
 @router.get("/recordings")
@@ -77,13 +148,13 @@ async def recordings(window: str | None = None, from_: str | None = _FROM, to: s
                      client_id: str | None = None, group: str | None = None,
                      feature: str | None = None, capability: str | None = None,
                      provider: str | None = None, model: str | None = None,
-                     actor: str | None = None, ip: str | None = None,
+                     actor: str | None = None, ip: str | None = None, x: dict = Depends(_extra),
                      status: str | None = None,
                      q: str | None = None, sort: str | None = None, dir: str | None = None,
                      limit: int = usage.DEFAULT_LIMIT, offset: int = 0):
     """One row per recording, with what each analyser spent on it."""
     f = _filter(window, from_, to, client_id, group, feature, capability, provider, model,
-                actor, status, q, ip)
+                actor, status, q, ip, **x)
     return await usage_drill.recordings(f, sort=sort, dir_=dir, limit=limit, offset=offset)
 
 
@@ -102,14 +173,14 @@ async def conversations(window: str | None = None, from_: str | None = _FROM,
                         group: str | None = None, feature: str | None = None,
                         capability: str | None = None, provider: str | None = None,
                         model: str | None = None, actor: str | None = None,
-                        ip: str | None = None,
+                        ip: str | None = None, x: dict = Depends(_extra),
                         status: str | None = None, q: str | None = None,
                         channel: str | None = None, sort: str | None = None,
                         dir: str | None = None, limit: int = usage.DEFAULT_LIMIT,
                         offset: int = 0):
     """One row per chat conversation, with what the bot and the copilot spent on it."""
     f = _filter(window, from_, to, client_id, group, feature, capability, provider, model,
-                actor, status, q, ip)
+                actor, status, q, ip, **x)
     return await usage_drill.conversations(f, channel=(channel or "").strip() or None,
                                            sort=sort, dir_=dir, limit=limit, offset=offset)
 

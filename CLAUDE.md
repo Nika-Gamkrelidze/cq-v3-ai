@@ -705,6 +705,28 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   own sentence with the HTTP status instead of `Error code: 400 - {...}`, on every screen).
   The lookup reads all the providers' pages with the deployment's text model, so one
   account-level refusal there fails every row of the table at once.
+- **Cost by feature, source and run, for setting prices** (2026-12-23; `services/usage_cost.py`,
+  `db/usage_origin.sql`, `/usage` screen *Cost by feature* = `app/usage/FeaturesTab.tsx`, routes
+  `GET /admin/usage/{features,runs,calls.csv,features.csv}`, all superadmin). The owner wants the
+  real cost per feature so prices can be set. **Cost by feature**: one row per analyser (open it
+  for its features), biggest first, with share of the total, average cost per PRICED call, per
+  recording (middle and the dearest 1 in 20, `percentile_cont`) and per audio minute (cost of the
+  analysers that work on a recording over the minutes transcribed in the same period, workspace,
+  source and run: the group/feature/model filters are left off the denominator). **Source**:
+  every `llm_usage` row now has `origin` (`usage.ORIGINS`: app, api, operator, public, bot,
+  bulk_now, bulk_economy, report_intake, report_rescore, background, unknown) and `run_id` (the
+  bulk run, intake and rescore runs included). A request sets it from who made it
+  (`auth.origin_of`, in `_remember`), a bulk item from the way its run ran (`bulk.run_origin`,
+  `attribution.set_origin/set_run`), and an Economy batch answer written later by the worker
+  takes the pair stored on the `llm_batch_requests` row (the poll's SELECT must list both
+  columns). Old rows were guessed by the migration from their actor and bulk item; what cannot
+  be told is `unknown`, never NULL. Both are filters on every `/admin/usage` report; the runs
+  list costs each run and picking one narrows the page. **Missing prices**: a banner names how
+  many calls and which models have none and says every figure is a floor; prices stay typed by
+  hand in *Prices & markup*. **CSV** (`calls.csv`: the filtered call log, newest first, at most
+  200,000 rows, never the caller's address; `features.csv`): UTF-8 with a byte-order mark, and
+  a text that starts with `= + - @` is prefixed with `'` so a file name cannot run as a formula.
+  Not built (owner: not now): a suggested selling price at a margin.
 - **Visitors: what an address may cost, and who spent what from where** (2026-12-10;
   `services/visitors.py`, `routers/visitors_admin.py` at `/admin/anonymous/{visitors,ip-rules}`,
   `db/visitors.sql`, console `app/console/VisitorsPanel.tsx` in the *Anonymous limits* tab,

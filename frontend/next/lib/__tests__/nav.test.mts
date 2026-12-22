@@ -281,7 +281,7 @@ test('MOVED: every old address leads to a screen that exists, and is no longer o
 test('usage: Recordings and Chat bot are the call list, and are found by their old names', () => {
   assert.equal(hrefOf(movedTo('usage/recordings')), '/usage#calls');
   assert.equal(hrefOf(movedTo('usage/bot')), '/usage#calls');
-  assert.deepEqual(screensOf('usage/').map(x => x.key), ['overview', 'calls', 'prices']);
+  assert.deepEqual(screensOf('usage/').map(x => x.key), ['overview', 'features', 'calls', 'prices']);
   assert.ok(search(OPERATOR, 'recordings').includes('usage/calls'));
   assert.ok(search(OPERATOR, 'chat bot cost').includes('usage/calls'));
   assert.ok(search(OPERATOR, 'ჩატბოტის ხარჯი', 'ka').includes('usage/calls'));

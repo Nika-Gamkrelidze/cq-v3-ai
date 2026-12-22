@@ -20,7 +20,7 @@ TOP_USERS = 100
 # Everything the filter bar narrows by. The facets drop all of them and keep only the range:
 # a dropdown that offered only the value already chosen could never be changed back.
 _NON_RANGE = ("client_id", "group", "feature", "capability", "provider", "model", "actor",
-              "ip", "status")
+              "ip", "status", "origin", "run_id")
 
 
 def bucket_of(start: datetime, end: datetime) -> str:
@@ -66,6 +66,7 @@ async def overview(f: usage.UsageFilter) -> dict:
     where, args = usage.where_sql(f)
     totals = usage.totals_sql()
     grp, prov, cap = usage.group_sql(), usage.provider_sql(), usage.capability_sql()
+    org = usage.origin_sql()
 
     async with pool().acquire() as conn:
         total = await conn.fetchrow(f"SELECT {totals} FROM {usage.PRICED} u WHERE {where}", *args)
@@ -90,6 +91,11 @@ async def overview(f: usage.UsageFilter) -> dict:
         by_provider = await conn.fetch(f"""
             SELECT {prov} AS provider, {totals} FROM {usage.PRICED} u WHERE {where}
              GROUP BY 1 ORDER BY total_tokens DESC""", *args)
+
+        # How the work arrived (db/usage_origin.sql): a person, the API, a bulk run, the bot...
+        by_origin = await conn.fetch(f"""
+            SELECT {org} AS origin, {totals} FROM {usage.PRICED} u WHERE {where}
+             GROUP BY 1 ORDER BY cost_usd DESC, total_tokens DESC""", *args)
 
         by_model = await conn.fetch(f"""
             SELECT {prov} AS provider, u.model, {cap} AS capability, {totals}
@@ -143,13 +149,14 @@ async def overview(f: usage.UsageFilter) -> dict:
         range_where, range_args = usage.where_sql(f, skip=_NON_RANGE)
         facet = await conn.fetchrow(f"""
             WITH r AS (SELECT u.feature, u.model, u.actor, {grp} AS grp, {prov} AS provider,
-                              {cap} AS capability
+                              {cap} AS capability, {org} AS origin
                          FROM llm_usage u WHERE {range_where})
             SELECT ARRAY(SELECT DISTINCT grp FROM r)                         AS groups,
                    ARRAY(SELECT DISTINCT feature FROM r ORDER BY 1)          AS features,
                    ARRAY(SELECT DISTINCT provider FROM r ORDER BY 1)         AS providers,
                    ARRAY(SELECT DISTINCT model FROM r ORDER BY 1)            AS models,
                    ARRAY(SELECT DISTINCT capability FROM r)                  AS capabilities,
+                   ARRAY(SELECT DISTINCT origin FROM r)                      AS origins,
                    ARRAY(SELECT DISTINCT actor FROM r
                           WHERE actor IS NOT NULL ORDER BY 1)                AS actors""",
                                     *range_args)
@@ -169,6 +176,7 @@ async def overview(f: usage.UsageFilter) -> dict:
         "by_group": [_flat(r) for r in by_group],
         "by_feature": [_flat(r) for r in by_feature],
         "by_provider": [_flat(r) for r in by_provider],
+        "by_origin": [_flat(r) for r in by_origin],
         "by_model": [_flat(r) for r in by_model],
         "by_user": [_flat(r) for r in by_user],
         "by_ip": [_flat(r) for r in by_ip],
@@ -180,6 +188,7 @@ async def overview(f: usage.UsageFilter) -> dict:
             "providers": list(facet["providers"]),
             "models": list(facet["models"]),
             "capabilities": _ordered(facet["capabilities"], usage.CAPABILITIES),
+            "origins": _ordered(facet["origins"], usage.ORIGINS),
             "actors": list(facet["actors"]),
         },
     }
@@ -237,7 +246,8 @@ def call_columns() -> str:
         u.job_id, j.filename,
         u.conversation_id, cv.external_ref AS conversation_ref, cv.channel,
         u.turn_id, t.role AS turn_role, left(t.content, 160) AS turn_preview,
-        u.summary_id, u.cost_usd, u.billed_usd, u.markup_pct, u.price_id
+        u.summary_id, u.cost_usd, u.billed_usd, u.markup_pct, u.price_id,
+        {usage.origin_sql()} AS origin, u.run_id
     """
 
 

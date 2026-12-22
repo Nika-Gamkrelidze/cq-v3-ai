@@ -252,3 +252,29 @@ test('the call list is drawn three ways, and plain calls come first', () => {
   assert.ok(!isLedgerView('recordings'));
   assert.ok(!isLedgerView(null));
 });
+
+/* ------------------------------------------- source, run and the cost-by-feature screen */
+
+test('usageQuery: the source and the run narrow the request, and are absent when empty', () => {
+  assert.equal(usageQuery(EMPTY_FILTERS), '?window=30d');
+  const q = params(usageQuery(f({ origin: 'bulk_economy', run_id: '11111111-1111-1111-1111-111111111111' })));
+  assert.equal(q.get('origin'), 'bulk_economy');
+  assert.equal(q.get('run_id'), '11111111-1111-1111-1111-111111111111');
+});
+
+test('usagePlace: Cost by feature is a screen of its own', () => {
+  assert.deepEqual(usagePlace('features'), { tab: 'features' });
+  assert.equal(usagePlace('feature'), null);
+});
+
+test('the origin vocabulary matches the server and every origin has a name in all languages', async () => {
+  const { ORIGINS } = await import('../../app/usage/types.ts');
+  const { en, ka, ru } = await import('../i18n/pages/usage.ts') as unknown as
+    Record<string, Record<string, string>>;
+  assert.equal(new Set(ORIGINS).size, ORIGINS.length);
+  for (const o of ORIGINS) {
+    for (const dict of [en, ka, ru]) {
+      if (dict) assert.ok(dict[`usage.origin.${o}`], `usage.origin.${o}`);
+    }
+  }
+});

@@ -189,6 +189,14 @@ GROUPS: dict[str, tuple[str, ...]] = {
 }
 OTHER_GROUP = "other"
 
+# How the work arrived (`llm_usage.origin`, db/usage_origin.sql), in the order tables list them.
+# A request sets it from who made it (`auth.origin_of`); a bulk item from the way its run was
+# run (`bulk.run_origin`); the worker's own work has no request and is "background"; rows from
+# before the column existed were guessed from their actor, and what could not be is "unknown".
+ORIGINS: tuple[str, ...] = (
+    "app", "api", "operator", "public", "bot", "bulk_now", "bulk_economy",
+    "report_intake", "report_rescore", "background", "unknown")
+
 # "What does an audio minute cost us": the cost of the groups that analyse a recording, over the
 # minutes of recordings actually transcribed. Two traps the plain totals fall into, hence a
 # dedicated measure: `audio_seconds` is also written by the voice-tone run on the SAME recording
@@ -227,6 +235,10 @@ def group_rank_sql(alias: str = "u") -> str:
     """The analyser group's position in GROUP_ORDER, so a sort keeps each group's rows together."""
     whens = " ".join(f"WHEN '{g}' THEN {i}" for i, g in enumerate(GROUP_ORDER))
     return f"(CASE {group_sql(alias)} {whens} END)"
+
+
+def origin_sql(alias: str = "u") -> str:
+    return f"COALESCE({alias}.origin, 'unknown')"
 
 
 def capability_sql(alias: str = "u") -> str:
@@ -342,6 +354,8 @@ class UsageFilter:
     actor: str | None = None
     ip: str | None = None       # the caller's address (llm_usage.client_ip), exact
     status: str | None = None   # "ok" | "failed"
+    origin: str | None = None   # how the work arrived, one of ORIGINS
+    run_id: str | None = None   # one bulk run (bulk_runs.id: workspace, API, intake, rescore)
     q: str | None = None
 
 
@@ -362,7 +376,8 @@ def parse_filter(*, window: str | None = None, from_: str | None = None, to: str
                  feature: str | None = None, capability: str | None = None,
                  provider: str | None = None, model: str | None = None,
                  actor: str | None = None, status: str | None = None, q: str | None = None,
-                 ip: str | None = None, now: datetime | None = None) -> UsageFilter:
+                 ip: str | None = None, origin: str | None = None, run_id: str | None = None,
+                 now: datetime | None = None) -> UsageFilter:
     """Query parameters -> a validated filter, or FilterError.
 
     `from`/`to` are whole UTC days and REPLACE the window when either is given: `to` includes
@@ -405,7 +420,17 @@ def parse_filter(*, window: str | None = None, from_: str | None = None, to: str
     st = _clean(status)
     if st and st not in ("ok", "failed"):
         raise FilterError("`status` must be ok or failed.")
+    org = _clean(origin)
+    if org and org not in ORIGINS:
+        raise FilterError(f"Unknown origin {org!r}.")
+    rid = _clean(run_id)
+    if rid:
+        try:
+            rid = str(uuid.UUID(rid))
+        except ValueError as exc:
+            raise FilterError("`run_id` must be a bulk run id.") from exc
     return UsageFilter(window=resolved, start=start, end=end, client_id=cid, group=grp,
+                       origin=org, run_id=rid,
                        feature=_clean(feature), capability=cap, provider=_clean(provider),
                        model=_clean(model), actor=_clean(actor), ip=_clean(ip), status=st,
                        q=_clean(q))
@@ -448,6 +473,10 @@ def where_sql(f: UsageFilter, alias: str = "u", *, first: int = 1,
         add(f"{a}.client_ip = $?", f.ip)
     if f.status and "status" not in skip:
         clauses.append(f"{a}.ok" if f.status == "ok" else f"NOT {a}.ok")
+    if f.origin and "origin" not in skip:
+        add(f"{origin_sql(a)} = $?", f.origin)
+    if f.run_id and "run_id" not in skip:
+        add(f"{a}.run_id = $?::uuid", f.run_id)
     return " AND ".join(clauses), args
 
 

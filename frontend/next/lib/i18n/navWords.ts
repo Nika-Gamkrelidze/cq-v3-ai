@@ -51,6 +51,7 @@ export const en: Dict = {
   'navk.console.bot': 'kill switch, emergency stop, stop the bot, autopilot, chat connections, integration key, scopes',
 
   'navk.usage.overview': 'by workspace, by model, by provider, by IP address, cost per day, chart, tokens, cost, billing, spend, dollars',
+  'navk.usage.features': 'cost by feature, what each feature costs, cost per call, cost per recording, cost per audio minute, share of cost, most expensive, ranking, runs, bulk run, intake day, source, origin, export, CSV, price making, unit cost',
   'navk.usage.calls': 'call log, every AI call, IP address, failed calls, recordings, tokens per recording, cost per recording, analysers, chat bot, conversations, questions, chat bot cost',
   'navk.usage.prices': 'price list, markup, official prices, USD, margin, models with no price',
   'navk.aicfg': 'provider per workspace, model per workspace, speech to text, text to speech, assign a connection',
@@ -102,6 +103,7 @@ export const ka: Dict = {
   'navk.console.bot': 'გადაუდებელი გაჩერება, ბოტის გაჩერება, ავტოპილოტი, ჩატის კავშირები, ინტეგრაციის გასაღები',
 
   'navk.usage.overview': 'სივრცეების მიხედვით, მოდელების მიხედვით, პროვაიდერების მიხედვით, IP მისამართების მიხედვით, დღიური ხარჯი, გრაფიკი, ტოკენები, ხარჯი, ბილინგი, დოლარი',
+  'navk.usage.features': 'ხარჯი ფუნქციების მიხედვით, რა ღირს თითოეული ფუნქცია, ხარჯი ერთ მოთხოვნაზე, ხარჯი ჩანაწერზე, ხარჯი აუდიოს წუთზე, წილი, ყველაზე ძვირი, გაშვებები, ჯგუფური გაშვება, წყარო, ექსპორტი, CSV, ფასის დადგენა',
   'navk.usage.calls': 'ჟურნალი, ყველა AI მოთხოვნა, IP მისამართი, წარუმატებელი მოთხოვნები, ჩანაწერები, ტოკენები ჩანაწერზე, ჩანაწერის ფასი, ანალიზატორები, ჩატ-ბოტი, საუბრები, კითხვები, ჩატბოტის ხარჯი',
   'navk.usage.prices': 'ფასების სია, ფასნამატი, ოფიციალური ფასები, მოგება, მოდელები ფასის გარეშე',
   'navk.aicfg': 'პროვაიდერი სივრცისთვის, მოდელი სივრცისთვის, კავშირის მინიჭება',
@@ -153,6 +155,7 @@ export const ru: Dict = {
   'navk.console.bot': 'аварийная остановка, остановить бота, автопилот, подключения чата, ключ интеграции',
 
   'navk.usage.overview': 'по организациям, по моделям, по провайдерам, по IP-адресам, расходы по дням, график, токены, стоимость, биллинг, расходы, доллары',
+  'navk.usage.features': 'расходы по функциям, сколько стоит каждая функция, стоимость вызова, стоимость записи, стоимость минуты аудио, доля расходов, самое дорогое, запуски, массовый запуск, источник, экспорт, CSV, расчёт цен',
   'navk.usage.calls': 'журнал, каждый вызов ИИ, IP-адрес, неудачные вызовы, записи, токены на запись, стоимость записи, анализаторы, чат-бот, диалоги, вопросы, расходы чат-бота',
   'navk.usage.prices': 'прайс-лист, наценка, официальные цены, маржа, модели без цены',
   'navk.aicfg': 'провайдер для организации, модель для организации, назначить подключение',
