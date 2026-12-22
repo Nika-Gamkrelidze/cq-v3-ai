@@ -251,8 +251,7 @@ def _check(addr: str, chars: int):
 def test_only_an_anonymous_visitor_is_asked(anon_cfg, ip):
     anon_cfg(max_tts_chars=10)
     assert _check(ip, 11)["body"]["code"] == "tts_text_too_long"
-    for who in (Principal(kind="user", via="token", user_id=str(uuid.uuid4())),
-                Principal(kind="superadmin", via="admin_token"),
+    for who in (Principal(kind="superadmin", via="admin_token"),
                 Principal(kind="anonymous", via="none", anon_key=None)):
         assert _with_db(lambda who=who: speech_limits.check(who, 5000)) is None
 

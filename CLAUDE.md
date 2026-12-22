@@ -734,6 +734,15 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   public form translates it and shows a live count under the text box ("68 / 333 characters ·
   1,000 left today") from `GET /limits` → `speech`. The console shows the rate in use
   (`GET /admin/anonymous/speech-rate`).
+  **Per-request limit, both groups without a tenant** (2026-12-22, owner's decision): how many
+  characters ONE speech request may have, each group its own number, both **100** by default and
+  0 = off, no daily or monthly total. Visitors: `max_tts_chars` in *Anonymous limits* (its label is
+  now "per request"); registered accounts: `app_settings 'registered'.max_tts_chars`, field in the
+  console's *Users* tab, `speech_limits.registered_clip_chars` / `decide_account`, refusal code
+  `tts_account_text_too_long` (400, no "sign in" wording), and `/limits` for the account carries
+  `speech: {clip_chars, account: true}` so the account page counts while typing. Workspaces and the
+  operator are not limited. A value the operator already saved (a stored 0) stays; only a missing
+  key takes the new default.
   **Recording length for visitors** (same day, later; `services/upload_limits.py`): one more
   anonymous limit, `max_audio_minutes` (0 = off, also settable in an address rule), the longest
   recording one upload may be. It is asked at `/transcribe`, `/analyze`, `/sentiment` and

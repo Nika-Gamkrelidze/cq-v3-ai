@@ -231,7 +231,8 @@ ANON_DEFAULTS = {
     # What one visitor may turn into SPEECH (services/speech_limits.py), 0 = no limit:
     # characters in one clip, the longest clip in seconds (estimated from the text before it
     # is generated), and per address per day the characters and the minutes of audio.
-    "max_tts_chars": 0,
+    # `max_tts_chars` starts at 100 (owner's decision, 2026-12-22): one request, no daily total.
+    "max_tts_chars": 100,
     "max_tts_seconds": 0,
     "max_tts_chars_per_day": 0,
     "max_tts_minutes_per_day": 0,
@@ -347,6 +348,8 @@ REGISTERED_DEFAULTS = {
     "max_analyses_per_day": 20,
     "max_audio_mb": 50,
     "max_tts_per_day": 50,
+    # Characters in ONE speech request for an account without a tenant (0 = no limit).
+    "max_tts_chars": 100,
     "max_conversions_per_day": 100,
     "features": {"analyze": True, "tts": True, "convert": True,
                  "summarise": True, "score": True, "semantic": True},

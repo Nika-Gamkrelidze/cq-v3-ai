@@ -131,6 +131,9 @@ export type TtsPanelProps =
       variant: 'account';
       /** The page's one funnel for an expired session. */
       onUnauthorized: () => void;
+      /** `GET /limits` of the signed-in account: its `speech.clip_chars` is the most characters
+          one request may have. */
+      limits?: SpeechSnapshot | null;
     });
 
 export function TtsPanel(props: TtsPanelProps) {
@@ -144,7 +147,7 @@ export function TtsPanel(props: TtsPanelProps) {
   const previewAs = previewScope(props.variant);
   const onUnauthorized = props.variant === 'account' ? props.onUnauthorized : undefined;
   // What an anonymous visitor may turn into speech, when the operator set a limit.
-  const allowance = props.variant === 'public' ? speechAllowance(props.limits) : null;
+  const allowance = speechAllowance(props.limits);
   const { onSpent } = props;
 
   const [langs, setLangs] = useState<Language[]>([]);
@@ -301,7 +304,8 @@ export function TtsPanel(props: TtsPanelProps) {
   const chars = charCount(text.trim());
   const over = speechOver(allowance, chars);
   const overText = (which: 'clip' | 'day'): string => (which === 'clip'
-    ? t('tts.err.tts_text_too_long', { limit: count(allowance?.clip), chars: count(chars) })
+    ? t(allowance?.account ? 'tts.err.tts_account_text_too_long' : 'tts.err.tts_text_too_long',
+        { limit: count(allowance?.clip), chars: count(chars) })
     : t('tts.over.day', { left: count(allowance?.dayLeft), chars: count(chars) }));
 
   const synth = async () => {

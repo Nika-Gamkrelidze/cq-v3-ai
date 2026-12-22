@@ -259,10 +259,32 @@ def decide(caps: dict, *, chars: int, rate: float, used_chars: int, used_seconds
     return None
 
 
+async def registered_clip_chars() -> int:
+    """The most characters ONE speech request may have for a registered account without a
+    tenant (`app_settings 'registered'.max_tts_chars`); 0 = no limit."""
+    from . import settings_store
+    return _whole((await settings_store.get_registered_config()).get("max_tts_chars"))
+
+
+def decide_account(chars: int, limit: int) -> dict | None:
+    """The registered account's whole rule: one request, no daily total."""
+    if limit and chars > limit:
+        return _refusal(400, "tts_account_text_too_long",
+                        f"One clip can have up to {limit:,} characters; this text has "
+                        f"{chars:,}. Shorten it.", limit=limit, chars=chars)
+    return None
+
+
 async def check(principal, chars: int) -> dict | None:
-    """May this caller turn `chars` characters into one clip right now? None = yes. Only an
-    anonymous visitor we can tell apart is asked: everyone else has no speech limits here, and
-    a visitor with no key is refused by `limits.reserve` (503) a line later."""
+    """May this caller turn `chars` characters into one clip right now? None = yes. An
+    anonymous visitor we can tell apart is asked against the anonymous limits, a registered
+    account (no tenant) against its one per-request limit; workspaces and the operator have
+    none here, and a visitor with no key is refused by `limits.reserve` (503) a line later."""
+    if getattr(principal, "kind", None) == "user":
+        refusal = decide_account(chars, await registered_clip_chars())
+        if refusal:
+            log.info("account speech limit user=%s chars=%s", principal.user_id, chars)
+        return refusal
     if getattr(principal, "kind", None) != "anonymous" or not principal.anon_key:
         return None
     from . import limits            # late: limits imports this module for its snapshot

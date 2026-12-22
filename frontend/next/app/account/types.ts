@@ -13,6 +13,8 @@ export interface Limits {
   max_conversions_per_day?: number;
   max_audio_mb?: number;
   used?: { analyses?: number; tts?: number; conversions?: number };
+  /** The most characters one speech request may have (absent = no limit). */
+  speech?: { clip_chars?: number | null; account?: boolean };
 }
 
 /* `GET /recordings` and `GET /summaries` rows are described once, beside the lists that draw

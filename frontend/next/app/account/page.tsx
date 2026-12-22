@@ -324,7 +324,7 @@ export default function AccountPage() {
             {/* TEXT TO SPEECH — the same form the public page mounts, as the account: the clip
                 is stored against the account so it comes back in History. */}
             <section className={panel('tts')}>
-              <TtsPanel variant="account" onUnauthorized={onUnauthorized} onSpent={loadLimits} />
+              <TtsPanel variant="account" onUnauthorized={onUnauthorized} limits={limits} onSpent={loadLimits} />
             </section>
 
             {/* CONVERT — the same converter the public page mounts, as the account. */}

@@ -45,6 +45,7 @@ interface RegisteredTier {
   max_analyses_per_day?: number;
   max_audio_mb?: number;
   max_tts_per_day?: number;
+  max_tts_chars?: number;
   max_conversions_per_day?: number;
   features?: Record<string, boolean>;
 }
@@ -58,6 +59,7 @@ export default function UsersTab() {
   const [analyses, setAnalyses] = useState('');
   const [mb, setMb] = useState('');
   const [tts, setTts] = useState('');
+  const [ttsChars, setTtsChars] = useState('');
   const [conv, setConv] = useState('');
   const [features, setFeatures] = useState<Record<string, boolean>>({});
   const [tierBusy, setTierBusy] = useState(false);
@@ -76,6 +78,7 @@ export default function UsersTab() {
     setAnalyses(String(d.max_analyses_per_day ?? 0));
     setMb(String(d.max_audio_mb ?? 0));
     setTts(String(d.max_tts_per_day ?? 0));
+    setTtsChars(String(d.max_tts_chars ?? 0));
     setConv(String(d.max_conversions_per_day ?? 0));
     const f = d.features || {};
     setFeatures(Object.fromEntries(REG_FEATURES.map(([k]) => [k, !!f[k]])));
@@ -94,6 +97,7 @@ export default function UsersTab() {
         max_analyses_per_day: parseInt(analyses, 10) || 0,
         max_audio_mb: parseInt(mb, 10) || 0,
         max_tts_per_day: parseInt(tts, 10) || 0,
+        max_tts_chars: parseInt(ttsChars, 10) || 0,
         max_conversions_per_day: parseInt(conv, 10) || 0,
         features: Object.fromEntries(REG_FEATURES.map(([k]) => [k, !!features[k]])),
       });
@@ -231,6 +235,11 @@ export default function UsersTab() {
           <div>
             <label htmlFor="r_tts">{t('adm.maxtts')}</label>
             <input id="r_tts" type="number" min={0} value={tts} onChange={e => setTts(e.target.value)} />
+          </div>
+          <div>
+            <label htmlFor="r_ttschars">{t('pb.reg.maxttschars')}</label>
+            <input id="r_ttschars" type="number" min={0} value={ttsChars}
+                   onChange={e => setTtsChars(e.target.value)} />
           </div>
           <div>
             <label htmlFor="r_conv">{t('pb.reg.maxconv')}</label>

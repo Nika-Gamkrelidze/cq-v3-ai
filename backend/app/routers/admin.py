@@ -471,6 +471,7 @@ class RegisteredPatch(BaseModel):
     max_analyses_per_day: int | None = Field(default=None, ge=0)
     max_audio_mb: int | None = Field(default=None, ge=0)
     max_tts_per_day: int | None = Field(default=None, ge=0)
+    max_tts_chars: int | None = Field(default=None, ge=0)     # characters in one speech request
     max_conversions_per_day: int | None = Field(default=None, ge=0)
     # Sign-ups allowed per IP per day (0 = uncapped, still counted). Not one of the tier's
     # per-account caps: it bounds how many accounts one visitor can mint, which is what stops

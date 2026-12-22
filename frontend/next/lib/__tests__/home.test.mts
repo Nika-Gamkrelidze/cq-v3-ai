@@ -273,11 +273,20 @@ test('speechAllowance: nothing is claimed unless the server names a speech limit
 });
 
 test('speechAllowance: each limit is reported on its own, and 0 left today is a real zero', () => {
-  assert.deepEqual(speechAllowance({ anonymous: true, speech: { clip_chars: 300 } }), { clip: 300, dayLeft: null });
-  assert.deepEqual(speechAllowance({ anonymous: true, speech: { day_chars_left: 0 } }), { clip: null, dayLeft: 0 });
+  assert.deepEqual(speechAllowance({ anonymous: true, speech: { clip_chars: 300 } }), { clip: 300, dayLeft: null, account: false });
+  assert.deepEqual(speechAllowance({ anonymous: true, speech: { day_chars_left: 0 } }), { clip: null, dayLeft: 0, account: false });
   assert.deepEqual(
     speechAllowance({ anonymous: true, speech: { clip_chars: 300, clip_seconds: 20, day_chars_left: 1200 } }),
-    { clip: 300, dayLeft: 1200 });
+    { clip: 300, dayLeft: 1200, account: false });
+});
+
+test('speechAllowance: a registered account has one per-request limit, marked as its own', () => {
+  assert.deepEqual(
+    speechAllowance({ anonymous: false, speech: { clip_chars: 100, account: true } }),
+    { clip: 100, dayLeft: null, account: true });
+  assert.equal(speechAllowance({ anonymous: false, speech: { clip_chars: 100 } }), null);
+  assert.equal(speechOver({ clip: 100, dayLeft: null, account: true }, 101), 'clip');
+  assert.equal(speechRefusalKey('tts_account_text_too_long'), 'tts.err.tts_account_text_too_long');
 });
 
 test('speechOver: the clip limit is named before the day, and the limit itself fits', () => {

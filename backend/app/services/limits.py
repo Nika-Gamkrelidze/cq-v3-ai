@@ -543,11 +543,14 @@ async def _user_snapshot(user_id: str) -> dict:
     ma = _user_cap(overrides, cfg, "max_analyses_per_day")
     mt = _user_cap(overrides, cfg, "max_tts_per_day")
     mc = _user_cap(overrides, cfg, "max_conversions_per_day")
+    clip_chars = await speech_limits.registered_clip_chars()
     return {
         "anonymous": False,
         "registered": True,
         "kind": "user",
         "user_id": user_id,
+        # What one speech request may have; the page counts against it while typing.
+        **({"speech": {"clip_chars": clip_chars, "account": True}} if clip_chars else {}),
         "active": bool(row and row["is_active"]),
         "features": cfg.get("features") or {},
         "max_analyses_per_day": ma,
