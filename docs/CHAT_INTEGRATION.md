@@ -562,18 +562,23 @@ current set on every request**, and CQ hands the ones the workspace maps to the 
 ```
 
 * **Shape and limits** (the same as SwiftChat's): an object of up to 50 keys, keys of 1 to 64
-  characters, texts up to 2,000 characters, nested objects and arrays up to depth 4, 16 KB in all.
+  characters, texts up to 8,192 characters (a signed token can be long), nested objects and arrays up
+  to depth 4, 16 KB in all.
   A breach is `422 invalid_metadata` with the reason, and nothing is stored.
 * **Replace, never merge.** A request that carries `metadata` replaces the stored set; `{}` clears it.
   On `/turns` an absent field changes nothing (a mirrored operator message carries none). On
   **`/answer` an absent field means the empty set**: SwiftChat leaves `metadata` out after the
   website cleared the values (a logout), and that must reach the engine.
 * **Briano.** The workspace's `metadata_map` (engine card, default `{"token": "token"}`) says which
-  Briano key is filled by which parameter. Those values go to Briano, unchanged, as `metadata` when a
-  thread is created: `{"provider": "gpi", "metadata": {"token": "<the user's token>"}}`. Briano takes
+  Briano key is filled by which parameter. Those values go to Briano as `metadata` when a thread is
+  created: `{"provider": "gpi", "metadata": {"token": "<the user's token>"}}`. A text goes unchanged;
+  a number goes as text (`1042` as `"1042"`), because Briano documents the token as a string. If the
+  website passes parameters but none of the mapped ones, CQ logs a warning with the names. Briano takes
   metadata only at creation, so when the mapped values differ from those the open thread was
   created with (login, logout, another account) CQ retires the thread and the next message opens a
-  new one; Briano starts that thread fresh, CQ keeps the history. Other parameters are not sent.
+  new one; Briano starts that thread fresh, CQ keeps the history. So a token that is renewed during
+  the visit makes Briano forget the conversation at every renewal: the website should pass a value
+  that stays the same while the user is signed in. Other parameters are not sent.
 * **The mapped value is a secret.** It is never stored or logged and is scrubbed from error texts;
   CQ keeps only an HMAC fingerprint of what the thread was created with. Send it with every request.
 * **Everything else is stored** on the conversation (removed by the GDPR purge), shown to CQ's own

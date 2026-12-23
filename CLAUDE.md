@@ -606,8 +606,9 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   contract `docs/CHAT_INTEGRATION.md` §5.2a). SwiftChat sends `metadata` (the complete current set)
   on `/v1/chat/answer` and `/turns`; CQ is the middleware to Briano: the workspace's
   `chat_engines.settings.metadata_map` (default `token=token`, engine card) picks values that go to
-  Briano unchanged as `metadata` at thread creation. Do not undo: **absent means empty on
-  `/answer`** (SwiftChat omits the field after a logout, and the old token must not stay) but
+  Briano as `metadata` at thread creation (a number as text; texts up to 8,192 characters, and this
+  limit must never be below SwiftChat's, so it deploys BEFORE SwiftChat). Do not undo:
+  **absent means empty on `/answer`** (SwiftChat omits the field after a logout, and the old token must not stay) but
   "unchanged" on `/turns`; a mapped value is never stored, logged or put in a prompt (only an HMAC
   fingerprint in `metadata->'engine'->'meta'`, and `chat_engine._scrub` on error texts); a changed
   fingerprint retires the Briano thread (Briano takes metadata only at creation); every other
