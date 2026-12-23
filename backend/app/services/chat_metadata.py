@@ -119,11 +119,15 @@ def validate_map(value) -> dict:
 def briano_payload(meta: dict | None, mapping: dict | None) -> dict:
     """What goes to Briano: {Briano key: the website's value} for each mapped parameter that is
     present and not empty. A number goes as text: a website whose token is a numeric user ID may
-    pass 1042, and Briano's documented shape is `"token": "<CLIENT_TOKEN>"`, a string."""
+    pass 1042, and Briano's documented shape is `"token": "<CLIENT_TOKEN>"`, a string.
+
+    Every parameter is OPTIONAL: many workspaces pass none. Absent, null, blank or false (what
+    `user && user.token` gives for a visitor) means "no value": the key is left out, and with no
+    key at all Briano's request carries no `metadata`."""
     out: dict = {}
     for key, name in (mapping or {}).items():
         v = (meta or {}).get(name)
-        if v is None or v == "" or v == [] or v == {}:
+        if v is None or v is False or v == [] or v == {} or (isinstance(v, str) and not v.strip()):
             continue
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             v = json.dumps(v)

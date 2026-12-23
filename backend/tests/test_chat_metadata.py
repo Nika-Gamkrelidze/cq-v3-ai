@@ -90,6 +90,39 @@ def test_the_token_goes_to_briano_unchanged_when_the_thread_is_created(env):  # 
     assert env.fake.threads == 1                                     # same identity, same thread
 
 
+@pytest.mark.parametrize("meta", [
+    None, {}, {"token": ""}, {"token": "   "}, {"token": None}, {"token": False}, {"token": []},
+    {"token": {}}, {"name": "Nino"}])
+def test_every_parameter_is_optional(env, meta):  # noqa: F811
+    """A workspace that passes nothing (or no usable token) chats as before: an answer, no
+    hand-over, one thread, and nothing invented for Briano."""
+    turn = _done(_drain(_with(chat_metadata.validate(meta))))
+    assert turn["reply"]["text"] and not turn["handoff"]["recommended"]
+    _drain(_with(meta))
+    assert env.fake.thread_metadata == [{}]
+    assert env.threads[CONV]["meta"] == ""
+
+
+def test_a_thread_without_a_token_is_created_without_a_metadata_key():
+    import asyncio
+    seen = []
+
+    async def go(metadata):
+        client = briano.BrianoClient(briano.BrianoConfig(
+            base_url="https://x.test", ws_base_url="wss://x.test", token="k", provider="gpi"))
+
+        async def _request(method, url, *, body, timeout):
+            seen.append(body)
+            return {"data": {"id": "thr"}}
+        client._request = _request
+        await client.create_thread("en", timeout=5, metadata=metadata)
+
+    for metadata in (None, {}, {"token": "usr_1"}):
+        asyncio.run(go(metadata))
+    assert seen == [{"provider": "gpi"}, {"provider": "gpi"},
+                    {"provider": "gpi", "metadata": {"token": "usr_1"}}]
+
+
 def test_a_long_signed_token_arrives_whole(env):  # noqa: F811
     jwt = "eyJhbGciOiJSUzI1NiJ9." + "a" * 4000 + "." + "b" * 342
     meta = chat_metadata.validate({"token": jwt})

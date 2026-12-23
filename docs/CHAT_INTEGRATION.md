@@ -561,6 +561,9 @@ current set on every request**, and CQ hands the ones the workspace maps to the 
 { "conversation_ref": "c-1", "content": "…", "metadata": { "token": "usr_…", "name": "Nino" } }
 ```
 
+* **Optional, all of it.** A workspace whose website passes nothing sends no `metadata`, and chats work
+  exactly as without this feature. A mapped value that is absent, null, blank or `false` is left out, and with
+  none left Briano's request carries no `metadata` key.
 * **Shape and limits** (the same as SwiftChat's): an object of up to 50 keys, keys of 1 to 64
   characters, texts up to 8,192 characters (a signed token can be long), nested objects and arrays up
   to depth 4, 16 KB in all.
