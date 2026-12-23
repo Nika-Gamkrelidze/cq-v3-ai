@@ -38,7 +38,7 @@ interface Block {
   type: string;
   prompt?: string; title?: string;
   options?: { label: string }[];
-  items?: { title: string }[];
+  items?: { title: string; price?: string }[];
   links?: { label: string }[];
   fields?: { label: string }[];
 }
@@ -68,7 +68,7 @@ export function richLines(blocks: Block[], t: (k: string, v?: Record<string, str
   const join = (xs: (string | undefined)[]) => xs.filter(Boolean).join(' · ');
   return blocks.map(b => {
     if (b.type === 'choices') return t('eng.try.rich.choices', { items: join((b.options || []).map(o => o.label)) });
-    if (b.type === 'cards') return t('eng.try.rich.cards', { items: join((b.items || []).map(o => o.title)) });
+    if (b.type === 'cards') return t('eng.try.rich.cards', { items: join((b.items || []).map(o => (o.price ? `${o.title} (${o.price})` : o.title))) });
     if (b.type === 'links') return t('eng.try.rich.links', { items: join((b.links || []).map(o => o.label)) });
     if (b.type === 'form') {
       return t('eng.try.rich.form', { title: b.title || '', n: (b.fields || []).length });

@@ -1,8 +1,10 @@
 # Bot integration guide — interactive answers and the hand-over to a person
 
+[Georgian version: BOT_INTEGRATION_GUIDE.ka.md](BOT_INTEGRATION_GUIDE.ka.md)
+
 For the team that builds an AI bot connected to CQ AI. CQ is the middleware between the customer's
 chat (Swift Chat) and your bot. CQ defines the formats below; your bot only has to produce them.
-Words as in `GLOSSARY.md`. Written 2026-12-22.
+Words as in `GLOSSARY.md`. Written 2026-12-22, product cards (price, page) added 2026-12-23.
 
 ```
 customer ──► Swift Chat ──► CQ AI ──► your bot (REST + WebSocket)
@@ -63,20 +65,35 @@ Markdown. A label such as `<b>Buy</b>` is shown literally.
   button is tapped (500 characters; default = `label`). `id` is yours, for bookkeeping.
 * `prompt`: an optional question above the buttons (200). Leave it out when `content` already asks.
 * One choice only. After a tap the client shows the chosen button and disables the others.
+* A button for a person: an option such as `{"label": "Talk to an operator"}`. When its `value` comes
+  back as the customer's message, answer it with the hand-over of section 2.
 * A yes/no question is two options. A rating is five options ("1" to "5").
 
 ### 1.2 `cards` — a product list or a carousel
 
+One item is one product. Send them all in **one** `cards` block, not a block per product:
+
 ```json
 {"type": "cards", "layout": "carousel", "items": [
-  {"title": "Exclusive", "subtitle": "Health insurance", "description": "Three packages.",
-   "image_url": "https://cdn.example.com/exclusive.png", "image_alt": "Exclusive",
-   "buttons": [{"label": "View", "url": "https://example.com/exclusive"},
-               {"label": "Tell me more", "value": "Tell me more about Exclusive"}]}]}
+  {"title": "Travel Europe", "subtitle": "Travel insurance", "price": "from 25 ₾",
+   "description": "Up to 30 days.", "url": "https://example.com/travel",
+   "image_url": "https://cdn.example.com/travel.png", "image_alt": "A suitcase",
+   "buttons": [{"label": "View", "url": "https://example.com/travel"},
+               {"label": "Choose", "value": "I choose Travel Europe"}]},
+  {"title": "Health Plus", "subtitle": "Health insurance", "price": "80 ₾ a month",
+   "url": "https://example.com/health",
+   "image_url": "https://cdn.example.com/health.png",
+   "buttons": [{"label": "Choose", "value": "I choose Health Plus"}]}]}
 ```
 
-* `layout`: `carousel` (default) or `list`. `items`: 1 to 10; `title` is required (80);
-  `subtitle` 120; `description` 300; `image_url` https only, 2000; `image_alt` 120.
+* `layout`: `carousel` (default: cards side by side, swiped on a phone, moved with arrows on a
+  computer) or `list` (one under another). `items`: 1 to 10.
+* `title`: the product's name, required (80). `subtitle` 120, `description` 300.
+* `price`: **text**, shown exactly as you write it, with the currency (40). A number is refused.
+* `url`: the product's page (2000). The picture and the title open it.
+* `image_url`: `https` only (2000). Shown 110 pixels high and cropped to fill, so a wide picture with
+  the product in the middle looks best. `image_alt`: the picture in words (120). A picture that does
+  not load is left out and the card stays.
 * `buttons`: up to 3 per card. `{label, url}` opens a page. `{label, value}` sends `value` back as
   the customer's message and can be tapped again.
 
@@ -108,8 +125,9 @@ Markdown. A label such as `<b>Buy</b>` is shown literally.
 ### 1.5 Links and images
 
 Only `http(s)` links. A link or an image must be on a site the workspace allows (or the workspace
-allows every site). Images must be `https`. A card whose image is refused is kept without it; a
-button whose link is refused is removed.
+allows every site): tell the workspace every domain you use, **the pictures' domain included**. Images
+must be `https`. A card whose image or `url` is refused is kept without it; a button whose link is
+refused is removed.
 
 ### 1.6 What happens when the customer taps
 
@@ -119,7 +137,7 @@ customer had typed it:
 | The customer | The message your bot receives |
 |---|---|
 | taps a `choices` option or a card's reply button | that item's `value` |
-| taps a link | nothing (the page opens) |
+| taps a link, or a card's picture or title | nothing (the page opens) |
 | submits a `form` | one line per field, `Label: value`, in field order; empty optional fields left out; a ticked checkbox is `Yes` |
 
 So make `value` the sentence you want to read.

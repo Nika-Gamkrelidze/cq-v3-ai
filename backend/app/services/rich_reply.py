@@ -47,6 +47,7 @@ LABEL = 40                # a button / option / link label
 PROMPT = 200
 TITLE = 80
 SUBTITLE = 120
+PRICE = 40                # shown as written ("from 120 ₾"); CQ never parses or converts it
 DESCRIPTION = 300
 VALUE = 500               # the text a tap sends back as the customer's message
 URL = 2000
@@ -166,6 +167,18 @@ def _cards(a: dict, dropped: list[str], *, url_ok, **_) -> dict | None:
         for key, limit in (("subtitle", SUBTITLE), ("description", DESCRIPTION)):
             if v := _text(it.get(key), limit, multiline=key == "description"):
                 card[key] = v
+        if it.get("price") is not None:
+            # Text, not a number: only the bot knows the currency and the wording ("from 120 ₾").
+            if price := _text(it.get("price"), PRICE):
+                card["price"] = price
+            else:
+                dropped.append(f"cards '{title}': price must be text, such as \"120 GEL\"")
+        if it.get("url") is not None:
+            page = _url(it.get("url"), url_ok)
+            if page is None:
+                dropped.append(f"cards '{title}': link not allowed")
+            else:
+                card["url"] = page
         if it.get("image_url") is not None:
             image = _url(it.get("image_url"), url_ok, https_only=True)
             if image is None:
@@ -292,9 +305,10 @@ def normalize(actions, *, enabled_types=DEFAULT_TYPES,
     return rich
 
 
-def fallback_text(blocks: list[dict]) -> str:
+def fallback_text(blocks: list[dict], *, prices: bool = True) -> str:
     """Readable text for blocks, for the rare reply where the engine wrote no text at all.
-    Language-neutral: only the engine's own words and links."""
+    Language-neutral: only the engine's own words and links. `prices=False` leaves the cards'
+    `price` out: what the commitment check reads (`chat_engine.reply_checks`)."""
     lines: list[str] = []
     for b in blocks or []:
         kind = b.get("type")
@@ -304,8 +318,10 @@ def fallback_text(blocks: list[dict]) -> str:
             lines.extend(f"• {o['label']}" for o in b.get("options", []))
         elif kind == CARDS:
             for c in b.get("items", []):
-                head = c["title"] + (f" — {c['subtitle']}" if c.get("subtitle") else "")
-                lines.append(head)
+                head = [c["title"], c.get("subtitle"), c.get("price") if prices else None]
+                lines.append(" — ".join(part for part in head if part))
+                if c.get("url"):
+                    lines.append(c["url"])
                 lines.extend(f"{btn['label']}: {btn['url']}" for btn in c.get("buttons", [])
                              if btn.get("url"))
         elif kind == LINKS:

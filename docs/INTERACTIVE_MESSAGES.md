@@ -91,6 +91,8 @@ one and disables the rest.
 | `items[]` | required | 1–10 |
 | `title` | required; an item without one is dropped | 80 |
 | `subtitle` / `description` | optional | 120 / 300 |
+| `price` | optional; text shown as written, with its currency ("from 25 ₾"); a number is refused | 40 |
+| `url` | optional; the product's page, opened by the image and the title; §3 | 2000 |
 | `image_url` | optional; **https** only, on a host the workspace allows (§3) | 2000 |
 | `image_alt` | optional | 120 |
 | `buttons[]` | `{label, url}` opens a page; `{label, value}` sends `value` back as the customer's message | 3 per item |
@@ -153,8 +155,11 @@ switched `handoff_on_skip` on: its meaning is unconfirmed.
   `<script>`: **a renderer must show every string as text, never as HTML.**
 * **URLs.** `http(s)` only (`javascript:`, `data:`, `mailto:` never), no spaces, and the SAME rule as
   links in the reply text: a host from the workspace's allowed sites, or any host when "Keep every
-  link Briano sends" is on. An image must be `https` and pass the same rule. A card whose image is
-  refused is kept without it; a button whose link is refused is removed.
+  link Briano sends" is on. An image must be `https` and pass the same rule. A card whose image or
+  `url` is refused is kept without it; a button whose link is refused is removed.
+* **Prices on cards.** A card's `price` is a list price, not a promise: the "Figures and promises"
+  policy reads the bot's sentences, not this field, so a product carousel does not hand the customer
+  to a person. The same figure in the bot's own text still follows the policy.
 * **Malformed items** are dropped, never repaired by guessing. A block with nothing left is dropped.
 * **When the reply is withheld** (the "Figures and promises" policy), its blocks go with it.
 * **No text at all.** If Briano sends only items, CQ writes a plain-words version of them as

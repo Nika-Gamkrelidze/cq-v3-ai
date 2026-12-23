@@ -441,7 +441,12 @@ def reply_checks(raw: str, tool_calls, settings: dict, *, max_chars: int,
         handoff_actions=settings.get("handoff_actions", rich_reply.DEFAULT_HANDOFF_ACTIONS),
         url_ok=lambda url: _allowed(url, hosts, any_link))
     text = clean_reply(raw, allowed_hosts=hosts, max_chars=max_chars, allow_all_links=any_link)
+    # What the commitment rule reads: the engine's sentences. A product card's `price` is a list
+    # price, not a promise, and must not hand a customer over whether or not the engine wrote a
+    # sentence beside the cards.
+    promised = text
     if not text and rich.blocks:
+        promised = rich_reply.fallback_text(rich.blocks, prices=False)
         # The engine sent only items: say them in words so every client has something to show.
         text = clean_reply(rich_reply.fallback_text(rich.blocks), allowed_hosts=hosts,
                            max_chars=max_chars, allow_all_links=any_link)
@@ -460,7 +465,7 @@ def reply_checks(raw: str, tool_calls, settings: dict, *, max_chars: int,
         # rules do not hand over (nor withhold) — only the engine's own signals.
         return ReplyVerdict(text, answered, hand_reason, rich=rich.payload(),
                             dropped=rich.dropped, seen=rich.seen)
-    labels = commitment_labels(text)
+    labels = commitment_labels(promised)
     policy = str(settings.get("commitment_policy") or "handoff")
     flagged = ([lb for lb in labels if lb in chat_safety.NEVER_FROM_KB]
                if policy == "allow" else labels)

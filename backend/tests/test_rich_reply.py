@@ -71,6 +71,33 @@ def test_a_card_keeps_its_text_when_its_image_is_not_allowed():
     assert any("without a title" in d for d in r.dropped)
 
 
+def test_a_product_card_carries_a_price_and_a_page_to_open():
+    r = _norm([{"type": "cards", "items": [
+        {"title": "Travel", "price": " from  120 ₾ ", "url": "https://gpi.ge/travel"},
+        {"title": "Number", "price": 120},
+        {"title": "Elsewhere", "url": "https://evil.example/x"},
+        {"title": "Long", "price": "9" * 80}]}])
+    travel, number, elsewhere, long = r.blocks[0]["items"]
+    assert travel == {"title": "Travel", "price": "from 120 ₾", "url": "https://gpi.ge/travel"}
+    assert number == {"title": "Number"} and elsewhere == {"title": "Elsewhere"}
+    assert len(long["price"]) == rich_reply.PRICE
+    assert any("price must be text" in d for d in r.dropped)
+    assert any("'Elsewhere': link not allowed" in d for d in r.dropped)
+
+
+def test_a_list_price_is_said_in_words_but_is_not_a_promise():
+    cards = [{"type": "cards", "items": [{"title": "Travel", "price": "120 GEL",
+                                          "url": "https://gpi.ge/travel"}]}]
+    for text in ("", "Here is what fits you."):
+        v = _checks(text=text, actions=cards, commitment_policy="handoff")
+        assert v.hand_reason is None and v.rich["blocks"][0]["items"][0]["price"] == "120 GEL"
+    assert _checks(text="", actions=cards).text.splitlines() == [
+        "Travel — 120 GEL", "https://gpi.ge/travel"]
+    # The same figure in the bot's own sentence still follows the workspace's policy.
+    assert _checks(text="It costs 120 GEL.", actions=cards,
+                   commitment_policy="handoff").hand_reason.startswith("commitment:")
+
+
 # ---- links ---------------------------------------------------------------------------------------------
 def test_links_must_pass_the_workspace_link_rule():
     r = _norm([{"type": "links", "links": [{"label": "Buy online", "url": "https://gpi.ge/buy"},
