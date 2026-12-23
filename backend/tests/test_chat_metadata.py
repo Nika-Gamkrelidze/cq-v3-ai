@@ -30,7 +30,7 @@ def test_the_limits_match_swiftchat_s():
         ["not", "an", "object"],
         {f"k{i}": 1 for i in range(51)},
         {"": 1}, {"k" * 65: 1},
-        {"s": "x" * 2001},
+        {"s": "x" * 8193},
         {"a": {"b": {"c": {"d": {"e": 1}}}}},            # five levels
         {"big": ["x" * 1900] * 10},                        # over 16 KB
     ]
@@ -39,6 +39,14 @@ def test_the_limits_match_swiftchat_s():
             chat_metadata.validate(value)
     assert len({f"k{i}": 1 for i in range(50)}) == 50 and chat_metadata.validate(
         {f"k{i}": 1 for i in range(50)})
+
+
+def test_a_set_at_swiftchat_s_size_cap_is_accepted():
+    # SwiftChat measures JSON.stringify (no spaces); Python's default separators add 2 per key.
+    meta = {f"k{i:02d}": "x" * 317 for i in range(50)}
+    compact = len(json.dumps(meta, separators=(",", ":")))
+    assert compact <= chat_metadata.MAX_BYTES < len(json.dumps(meta))
+    assert chat_metadata.validate(meta) == meta
 
 
 def test_the_workspace_map_is_checked():
@@ -66,12 +74,74 @@ def test_what_is_sent_on_and_what_is_kept():
     assert chat_metadata.fingerprint({}) == ""
 
 
+def test_a_numeric_token_goes_as_text_and_is_a_secret_too():
+    assert chat_metadata.briano_payload({"token": 1042}, {"token": "token"}) == {"token": "1042"}
+    assert chat_metadata.briano_payload({"token": 0}, {"token": "token"}) == {"token": "0"}
+    assert chat_metadata.briano_payload({"token": True}, {"token": "token"}) == {"token": True}
+    assert chat_metadata.secrets_of(chat_metadata.briano_payload(
+        {"token": 100200300}, {"token": "token"})) == ["100200300"]
+
+
 # ---- Briano: the token goes once, unchanged, and a change retires the thread ----------------------
 def test_the_token_goes_to_briano_unchanged_when_the_thread_is_created(env):  # noqa: F811
     _drain(_with({"token": USER_TOKEN, "name": "Nino"}))
     assert env.fake.thread_metadata == [{"token": USER_TOKEN}]      # nothing else is sent
     _drain(_with({"token": USER_TOKEN, "name": "Nino"}))
     assert env.fake.threads == 1                                     # same identity, same thread
+
+
+@pytest.mark.parametrize("meta", [
+    None, {}, {"token": ""}, {"token": "   "}, {"token": None}, {"token": False}, {"token": []},
+    {"token": {}}, {"name": "Nino"}])
+def test_every_parameter_is_optional(env, meta):  # noqa: F811
+    """A workspace that passes nothing (or no usable token) chats as before: an answer, no
+    hand-over, one thread, and nothing invented for Briano."""
+    turn = _done(_drain(_with(chat_metadata.validate(meta))))
+    assert turn["reply"]["text"] and not turn["handoff"]["recommended"]
+    _drain(_with(meta))
+    assert env.fake.thread_metadata == [{}]
+    assert env.threads[CONV]["meta"] == ""
+
+
+def test_a_thread_without_a_token_is_created_without_a_metadata_key():
+    import asyncio
+    seen = []
+
+    async def go(metadata):
+        client = briano.BrianoClient(briano.BrianoConfig(
+            base_url="https://x.test", ws_base_url="wss://x.test", token="k", provider="gpi"))
+
+        async def _request(method, url, *, body, timeout):
+            seen.append(body)
+            return {"data": {"id": "thr"}}
+        client._request = _request
+        await client.create_thread("en", timeout=5, metadata=metadata)
+
+    for metadata in (None, {}, {"token": "usr_1"}):
+        asyncio.run(go(metadata))
+    assert seen == [{"provider": "gpi"}, {"provider": "gpi"},
+                    {"provider": "gpi", "metadata": {"token": "usr_1"}}]
+
+
+def test_a_long_signed_token_arrives_whole(env):  # noqa: F811
+    jwt = "eyJhbGciOiJSUzI1NiJ9." + "a" * 4000 + "." + "b" * 342
+    meta = chat_metadata.validate({"token": jwt})
+    _drain(_with(meta))
+    assert env.fake.thread_metadata == [{"token": jwt}]
+
+
+def test_a_website_that_passes_another_name_is_reported_without_the_value(env, caplog):  # noqa: F811
+    with caplog.at_level("WARNING", logger="cq"):
+        _drain(_with({"userId": "u-SECRET-77"}))
+    assert env.fake.thread_metadata == [{}]
+    line = next(r.getMessage() for r in caplog.records if "without the user's token" in r.message)
+    assert "userId" in line and "u-SECRET-77" not in line
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="cq"):
+        _drain(_with(None))                                          # a visitor is not a mistake
+        _drain(_with({"token": "", "page": "/"}))
+        _drain(_with({"token": USER_TOKEN}))
+    assert not [r for r in caplog.records if "without the user's token" in r.message]
 
 
 def test_a_login_a_logout_or_another_user_opens_a_new_thread(env):  # noqa: F811
@@ -163,7 +233,7 @@ def test_turns_store_replace_and_clear_the_parameters(api, seed):
     assert json.loads(_custom(ref, cid))["custom"] == {"name": "Nino"}
     _turn(api, seed, ref, metadata={})                                     # cleared
     assert "custom" not in json.loads(_custom(ref, cid))
-    r = _turn(api, seed, ref, metadata={"s": "x" * 2001})
+    r = _turn(api, seed, ref, metadata={"s": "x" * 8193})
     assert r.status_code == 422 and r.json()["code"] == "invalid_metadata"
 
 

@@ -182,9 +182,9 @@ async def answer(engine: dict, *, client_id: str, conversation_id: str, text: st
     """One customer message through the workspace's engine. Never raises.
 
     `metadata` is the customer's current custom parameters as the website passed them (None =
-    none). The workspace's `metadata_map` picks what goes to Briano, unchanged, when a thread is
-    created; a thread created for other values is retired and a new one opened, so a person who
-    logs in or out mid-chat never talks on the previous identity's thread.
+    none). The workspace's `metadata_map` picks what goes to Briano when a thread is created; a
+    thread created for other values is retired and a new one opened, so a person who logs in
+    or out mid-chat never talks on the previous identity's thread.
 
     After a failure the conversation is marked as served by the engine (the curation miner's
     signal), and — unless the failure proves the message never reached Briano — its thread is
@@ -224,6 +224,13 @@ async def answer(engine: dict, *, client_id: str, conversation_id: str, text: st
                 thread_id = thread["thread_id"]
                 loc = str(thread.get("locale") or path_locale(settings, locale))
             else:
+                names = chat_metadata.unmapped_names(metadata, settings.get("metadata_map"))
+                if names:
+                    # Otherwise invisible: Briano answers, but does not know who is writing.
+                    log.warning("briano thread without the user's token: client=%s "
+                                "conversation=%s the website passed %r, the workspace sends %r",
+                                client_id, conversation_id, names,
+                                sorted((settings.get("metadata_map") or {}).values()))
                 thread_id, loc = await _new_thread(client, engine, client_id, conversation_id,
                                                    path_locale(settings, locale), deadline,
                                                    metadata=sent, meta=fp)
