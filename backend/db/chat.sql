@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS chat_conversations (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_chat_conv_ident ON chat_conversations(id, client_id);
 -- The nightly miner's index: "this tenant's conversations with activity since the watermark".
 CREATE INDEX IF NOT EXISTS idx_chat_conv_mining ON chat_conversations(client_id, last_message_at DESC);
+-- A bot's hand-over event names the chat by the bot's own thread (chat_store.find_conversation_by_thread).
+CREATE INDEX IF NOT EXISTS idx_chat_conv_engine_thread
+    ON chat_conversations(client_id, (metadata->'engine'->>'thread_id'))
+    WHERE metadata->'engine'->>'thread_id' IS NOT NULL;
 
 -- ---- Turns -----------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS chat_turns (

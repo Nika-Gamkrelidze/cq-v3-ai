@@ -63,8 +63,13 @@ REST_TIMEOUT_CAP_S = 15.0
 # The recovery read after a socket that closed without an answer.
 HISTORY_TIMEOUT_CAP_S = 5.0
 WS_MAX_MESSAGE_BYTES = 1 << 20
-# After a hand-over event, how long to wait for the assistant message that may follow it.
+# After a hand-over event, how long to wait for the assistant message that may follow it: short when
+# the event brought its own closing words, longer when it did not (the bot is likely still writing).
 EVENT_GRACE_S = 3.0
+EVENT_NO_WORDS_GRACE_S = 10.0
+# After the assistant message, how long to look for a hand-over event sent behind it. Briano closes
+# the socket right after its message, which ends this at once; only a socket left open costs it.
+AFTER_ANSWER_GRACE_S = 0.3
 EVENT_NAME = "handover"
 
 _TOKEN_QS = re.compile(r"(token=)[^&\s'\"<>]+", re.IGNORECASE)
@@ -101,8 +106,8 @@ class BrianoAnswer:
     # Briano's own reference does not document them; the messages carry both fields.
     actions: list = field(default_factory=list)
     skip_ai_answer: bool = False
-    # The bot's hand-over event on the answer socket (docs/BOT_INTEGRATION_GUIDE.md §2):
-    # {"reason": str, "message": str, "goal": str} or None.
+    # The bot's hand-over event on the answer socket (docs/BOT_HANDOVER_GUIDE.md):
+    # {"reason": str, "message": str, "goal": str, "summary": str} or None.
     handover: dict | None = None
 
 
@@ -130,8 +135,9 @@ def _detail(payload, token: str) -> str:
 
 
 def parse_handover_event(payload) -> dict | None:
-    """The documented hand-over frame `{"event": "handover", "reason"?, "message"?, "goal"?}`
-    as `{"reason", "message", "goal"}` (bounded plain strings), else None."""
+    """The documented hand-over frame `{"event": "handover", "reason"?, "message"?, "goal"?,
+    "summary"?}` as those four bounded plain strings, else None. A `message` that is an object is
+    the assistant message sharing the frame (`_read_frame` reads it), not closing words."""
     if not isinstance(payload, dict) or str(payload.get("event") or "").lower() != EVENT_NAME:
         return None
     def _s(key: str, limit: int) -> str:
@@ -140,7 +146,14 @@ def parse_handover_event(payload) -> dict | None:
     msg = payload.get("message")
     return {"reason": _s("reason", 200) or "bot_handover",
             "message": msg.strip()[:2000] if isinstance(msg, str) else "",
-            "goal": _s("goal", 200)}
+            "goal": _s("goal", 200), "summary": _s("summary", 2000)}
+
+
+def _with_event(answer: BrianoAnswer | None, event: dict | None) -> BrianoAnswer:
+    answer = answer or BrianoAnswer(text="", via="ws")
+    if event is not None:
+        answer.handover = event
+    return answer
 
 
 def _event_of(raw) -> dict | None:
@@ -302,6 +315,10 @@ class BrianoClient:
         Frames that are not a completed assistant message are ignored (Briano documents none, but
         a progress frame must not end the wait). `{"errors": …, "status": "expired" | "failed"}`
         ends it with that code.
+
+        A hand-over event counts wherever it stands: before the assistant message, in the same
+        frame, right behind it, or on its own. Once it has arrived nothing that goes wrong
+        afterwards (an error frame, a close that times out) may lose it.
         """
         if timeout <= 0:
             raise BrianoError(TIMEOUT, "No time left to wait for Briano.")
@@ -321,8 +338,10 @@ class BrianoClient:
                                 raw = await ws.recv()
                             else:
                                 # A hand-over event came first: its assistant message, if any,
-                                # follows at once. Without one the event stands on its own.
-                                raw = await asyncio.wait_for(ws.recv(), EVENT_GRACE_S)
+                                # follows. Without one the event stands on its own.
+                                raw = await asyncio.wait_for(
+                                    ws.recv(), EVENT_GRACE_S if event["message"]
+                                    else EVENT_NO_WORDS_GRACE_S)
                         except asyncio.CancelledError:
                             raise
                         except Exception:  # noqa: BLE001 — any end of the socket is "closed"
@@ -331,29 +350,40 @@ class BrianoClient:
                                 break
                             raise BrianoError(NO_ANSWER,
                                               "Briano closed the socket without an answer.")
-                        got = _event_of(raw)
-                        if got is not None:
-                            event = got
-                            continue
-                        answer = self._read_frame(raw)
-            if event is not None:
-                answer.handover = event
-            return answer
+                        event = _event_of(raw) or event
+                        try:
+                            answer = self._read_frame(raw)
+                        except BrianoError:
+                            if event is None:
+                                raise
+                            answer = BrianoAnswer(text="", via="ws")
+                    if event is None:
+                        event = await self._event_behind(ws)
+            return _with_event(answer, event)
         except TimeoutError:
-            if answer is not None:
-                return answer
-            if event is not None:
-                return BrianoAnswer(text="", via="ws", handover=event)
+            if answer is not None or event is not None:
+                return _with_event(answer, event)
             raise BrianoError(TIMEOUT, "No answer from Briano in time.") from None
         except BrianoError:
             raise
         except Exception as exc:  # noqa: BLE001 — every library error is mapped, redacted
-            if answer is not None:
-                return answer
+            if answer is not None or event is not None:
+                return _with_event(answer, event)
             code = NO_ANSWER if connected else WS_REJECTED
             raise BrianoError(code, "Briano socket error: "
                               + redact(f"{type(exc).__name__}: {exc}", self.cfg.token)
                               [:MAX_DETAIL_CHARS]) from None
+
+    async def _event_behind(self, ws) -> dict | None:
+        """A hand-over event sent just after the assistant message, if there is one."""
+        try:
+            async with asyncio.timeout(AFTER_ANSWER_GRACE_S):
+                while True:
+                    got = _event_of(await ws.recv())
+                    if got is not None:
+                        return got
+        except Exception:  # noqa: BLE001 — closed or silent: the answer stands as it is
+            return None
 
     async def check_socket(self, locale: str, thread_id: str, *, timeout: float) -> None:
         """Open a thread's answer socket and close it again: the connection test's second half.

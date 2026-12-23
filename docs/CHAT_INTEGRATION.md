@@ -148,7 +148,8 @@ cqi_<key_id>.<secret>
 ```
 
 - `key_id` is a public lookup handle; `secret` is 256 bits of CSPRNG.
-- **Scopes** are fixed at issuance from `chat:turn`, `chat:suggest`, `chat:answer`, `chat:sync`.
+- **Scopes** are fixed at issuance from `chat:turn`, `chat:suggest`, `chat:answer`, `chat:sync`
+  (and `chat:event`, for a bot vendor's key only: §5.2b).
   Ask for **all four**. `kb:write`, `kb:delete`, `scoring:write` and `admin:*` can never be
   issued to an integration, so this key can never write to a KB.
 - **Tenants are granted to the credential one at a time** (superadmin, `POST
@@ -583,15 +584,20 @@ current set on every request**, and CQ hands the ones the workspace maps to the 
   the engine (Briano) must validate the token, and the site should pass an unguessable token, not
   a guessable ID.
 
-### 5.2b `POST /v1/chat/events` — scope `chat:answer` — a bot's hand-over outside a turn
+### 5.2b `POST /v1/chat/events` — scope `chat:event` (or `chat:answer`) — a bot's hand-over over HTTP
 
-`{"type": "handover", "conversation_ref", "reason"?, "summary"?, "goal"?, "message"?}`. CQ writes the
-operator summary when none is sent and calls the chat service's `POST /api/cq/inbound/events`
-(address and key: console *Bot control*, saved once for the platform). `200 {"ok": true, "result":
-"handed_off" | "noop"}`; `404 conversation_not_found`, `400 unsupported_event`, `409
-callback_not_configured`, `502 callback_failed`. Inside a turn the same signal arrives as a
-`handoff` in the answer envelope and needs no second call. Contract for bot vendors:
-`docs/BOT_INTEGRATION_GUIDE.md`.
+`{"type": "handover", "thread_id" | "conversation_ref", "reason"?, "summary"?, "goal"?, "message"?}`.
+A bot vendor names the chat by its own `thread_id` (the conversation's current engine thread); the
+chat service may name it by `conversation_ref`. A vendor's key holds `chat:event` only.
+
+While the engine is still answering that conversation, the event joins the answer (`200
+{"ok": true, "result": "accepted"}`): it leaves in the `/answer` envelope as `handoff`, and no
+callback is made. Otherwise CQ checks the `message` like any reply (its standard notice when there is
+none), writes the operator summary when none is sent (at most 8 s) and calls the chat service's `POST
+/api/cq/inbound/events` (address and key: console *Bot control*, saved once for the platform): `200
+{"ok": true, "result": "handed_off" | "noop"}`. Errors: `400 unsupported_event`, `400
+missing_conversation`, `404 conversation_not_found`, `409 callback_not_configured`, `502
+callback_failed`. Contract for bot vendors: `docs/BOT_HANDOVER_GUIDE.md` (and `.ka.md`).
 
 ### 5.3 `POST /v1/chat/turns` — scope `chat:turn` — **202** — the copilot ingest
 

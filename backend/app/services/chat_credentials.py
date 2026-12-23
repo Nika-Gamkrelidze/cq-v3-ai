@@ -57,9 +57,13 @@ KEY_PREFIX = "cqi_"
 # issued here. The predictable scope creep is "just let curation apply proposals directly",
 # which would make this credential exactly as dangerous as the plaintext tenant key it replaces —
 # applying a curation proposal must stay a tenant-admin-authenticated review action.
+# `chat:event` (2026-12-23) is for a bot VENDOR's key: it can hand a chat to a person
+# (`POST /v1/chat/events`) and nothing else. The chat service's own key has `chat:answer`, which a
+# vendor must never be given: it answers customers and spends the workspace's allowance.
 # `kb:ask` (2026-12-01) is Ask the KB: an operator's own question, answered from the
 # workspace's documents. It READS the knowledge base and writes only its own question log.
-SCOPES = ("chat:turn", "chat:suggest", "chat:answer", "chat:sync", "kb:ask")
+SCOPES = ("chat:turn", "chat:suggest", "chat:answer", "chat:sync", "chat:event",
+          "kb:ask")
 
 # Never issuable, asserted at issuance time so a typo in an admin call cannot widen the grant.
 FORBIDDEN_SCOPE_PREFIXES = ("kb:write", "kb:delete", "scoring:write", "admin:")

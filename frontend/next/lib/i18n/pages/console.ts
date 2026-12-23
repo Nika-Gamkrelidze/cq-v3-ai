@@ -194,12 +194,13 @@ export const en: Dict = {
   'cred.scope.answer': 'the public autopilot',
   'cred.scope.kbask': 'Ask the KB: operators’ own questions to the knowledge base',
   'cred.scope.sync': 'mirror history and GDPR purge',
+  'cred.scope.event': 'for a bot vendor’s key: hand a chat to an operator, nothing else',
 
   'cred.name.ph': 'e.g. Intercom bridge',
   'cred.name.required': 'Give the connection a name.',
 
   'cred.scopes.required': 'Pick at least one scope.',
-  'cred.scopes.hint': 'The CQ Chat service needs all four scopes.',
+  'cred.scopes.hint': 'The CQ Chat service needs the first four. A bot vendor’s key gets chat:event only.',
 
   'cred.workspaces.hint': 'Only active workspaces are listed; grants can be added or removed later.',
   'cred.workspaces.none': 'There is no active workspace to grant.',
@@ -658,12 +659,13 @@ export const ka: Dict = {
   'cred.scope.answer': 'საჯარო ავტოპილოტი',
   'cred.scope.kbask': '„ჰკითხე ცოდნის ბაზას“: ოპერატორების კითხვები ცოდნის ბაზისთვის',
   'cred.scope.sync': 'ისტორიის სარკისებური ასლი და GDPR-ის მიხედვით წაშლა',
+  'cred.scope.event': 'ბოტის მომწოდებლის გასაღებისთვის: ჩატის ოპერატორზე გადართვა და სხვა არაფერი',
 
   'cred.name.ph': 'მაგ. Intercom-ის ხიდი',
   'cred.name.required': 'მიუთითეთ კავშირის სახელი.',
 
   'cred.scopes.required': 'აირჩიეთ მინიმუმ ერთი უფლება.',
-  'cred.scopes.hint': 'CQ Chat სერვისს ოთხივე უფლება სჭირდება.',
+  'cred.scopes.hint': 'CQ Chat სერვისს პირველი ოთხი უფლება სჭირდება. ბოტის მომწოდებლის გასაღებს მხოლოდ chat:event ეძლევა.',
 
   'cred.workspaces.hint': 'ჩამოთვლილია მხოლოდ აქტიური სამუშაო სივრცეები; წვდომის დამატება ან მოხსნა მოგვიანებითაც შეიძლება.',
   'cred.workspaces.none': 'აქტიური სამუშაო სივრცე, რომელსაც წვდომა მიეცემა, არ არის.',
@@ -1118,12 +1120,13 @@ export const ru: Dict = {
   'cred.scope.answer': 'публичный автопилот',
   'cred.scope.kbask': '«Спросить базу знаний»: вопросы операторов к базе знаний',
   'cred.scope.sync': 'зеркалирование истории и удаление по GDPR',
+  'cred.scope.event': 'для ключа поставщика бота: передать чат оператору и ничего больше',
 
   'cred.name.ph': 'напр. мост Intercom',
   'cred.name.required': 'Укажите название подключения.',
 
   'cred.scopes.required': 'Выберите хотя бы одно право.',
-  'cred.scopes.hint': 'Сервису CQ Chat нужны все четыре права.',
+  'cred.scopes.hint': 'Сервису CQ Chat нужны первые четыре права. Ключу поставщика бота даётся только chat:event.',
 
   'cred.workspaces.hint': 'Показаны только активные организации; доступ можно выдать или отозвать позже.',
   'cred.workspaces.none': 'Нет активных организаций, которым можно выдать доступ.',

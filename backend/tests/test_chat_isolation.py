@@ -336,7 +336,7 @@ def test_issuable_scope_set_is_read_only_chat():
     # `kb:ask` (Ask the KB, 2026-12-01) READS the knowledge base and writes only its own question
     # log; it is not, and must never become, a way to change documents (kb:write / kb:delete).
     assert set(chat_credentials.SCOPES) == {"chat:turn", "chat:suggest", "chat:answer",
-                                            "chat:sync", "kb:ask"}
+                                            "chat:sync", "chat:event", "kb:ask"}
     for s in chat_credentials.SCOPES:
         assert not s.startswith(chat_credentials.FORBIDDEN_SCOPE_PREFIXES)
     # An empty grant is not "all scopes".

@@ -743,6 +743,27 @@ ENGINE_SUMMARY_MIN_S = 3.0
 ENGINE_SUMMARY_MAX_S = 10.0
 
 
+def internal_note(value, limit: int = 2000) -> str:
+    """A bot's own text for the operator (a hand-over's summary or goal): markup and links out,
+    length bounded, as for the summary CQ writes itself."""
+    text = value.strip() if isinstance(value, str) else ""
+    if not text:
+        return ""
+    return chat_safety.enforce_length(chat_safety.sanitize_output(text, []), limit).strip()
+
+
+def event_message(ctx: ChatContext, message: str) -> str:
+    """What the customer reads when a hand-over arrives outside an answer: the bot's closing words
+    after the same checks as its replies (links, length), else CQ's own notice, never nothing."""
+    settings = (ctx.engine or {}).get("settings") or {}
+    text = chat_engine.clean_reply(
+        message or "", allowed_hosts=list(settings.get("allowed_url_hosts") or []),
+        max_chars=int(_num(_cfg(ctx.cfg, "max_reply_chars"), DEFAULTS["max_reply_chars"])),
+        allow_all_links=bool(settings.get("allow_all_links")))
+    return text or chat_prompts.handoff_notice_text(
+        chat_prompts.decide_locale(ctx.locale, text=_last_customer_text(ctx)))
+
+
 async def _engine_answer(ctx: ChatContext, ev: "_Seq", done, stages: dict, max_chars: int,
                          started: float) -> AsyncIterator[ChatEvent]:
     """Step 4 of `run_answer`: the reply comes from the workspace's other engine (Briano).
@@ -768,7 +789,17 @@ async def _engine_answer(ctx: ChatContext, ev: "_Seq", done, stages: dict, max_c
         scope["engine"] = name
         return scope
 
-    async def _handoff_for(reason: str) -> dict:
+    async def _handoff_for(reason: str, event: dict | None = None) -> dict:
+        event = event or {}
+        handoff = await _summarised(reason, internal_note(event.get("summary")))
+        goal = internal_note(event.get("goal"), 200)
+        if goal:
+            handoff["goal"] = goal          # the bot's own words for it beat CQ's guess
+        return handoff
+
+    async def _summarised(reason: str, given: str) -> dict:
+        if given:                           # the bot wrote the operator's summary itself
+            return {**_handoff(reason, ctx), "summary": given}
         elapsed = time.monotonic() - started + (ctx.prep_ms or 0) / 1000
         left = ENGINE_TURN_BUDGET_S - elapsed
         if left >= ENGINE_SUMMARY_MIN_S:
@@ -819,7 +850,10 @@ async def _engine_answer(ctx: ChatContext, ev: "_Seq", done, stages: dict, max_c
     if verdict.dropped:
         log.info("engine %s: interactive items not passed on (client=%s): %s",
                  name, ctx.client_id, "; ".join(verdict.dropped)[:300])
-    handoff = (await _handoff_for(verdict.hand_reason) if verdict.hand_reason
+    if result.handover:
+        log.info("engine %s asked for a person (client=%s, conversation=%s): %s", name,
+                 ctx.client_id, ctx.conversation_id, result.handover.get("reason"))
+    handoff = (await _handoff_for(verdict.hand_reason, result.handover) if verdict.hand_reason
                else _no_handoff())
     yield done(reason=REASON_ENGINE, text=verdict.text, handoff=handoff,
                scope=_engine_scope(verdict.answered), rich=verdict.rich)

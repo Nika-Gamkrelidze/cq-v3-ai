@@ -143,13 +143,27 @@ async def upsert_conversation(
         ))
 
 
-async def find_conversation(client_id: str, external_ref: str) -> str | None:
-    """The mirror row's uuid for this workspace's chat, or None (never creates one)."""
+async def find_conversation(client_id: str, *, external_ref: str | None = None,
+                            thread_id: str | None = None) -> dict | None:
+    """`{"id", "external_ref", "locale"}` of this workspace's chat, or None (never creates one).
+
+    By our reference, or by the bot's own thread: a bot vendor knows a chat only by the thread it
+    gave us, so a hand-over it sends names that. Only the chat's CURRENT thread is stored, so a
+    retired one (login or logout, an expired one) finds nothing."""
     async with pool().acquire() as conn:
-        value = await conn.fetchval(
-            "SELECT id FROM chat_conversations WHERE client_id = $1::uuid AND external_ref = $2",
-            client_id, external_ref)
-    return str(value) if value else None
+        if thread_id:
+            row = await conn.fetchrow(
+                """
+                SELECT id, external_ref, locale FROM chat_conversations
+                 WHERE client_id = $1::uuid AND metadata->'engine'->>'thread_id' = $2
+                 ORDER BY updated_at DESC LIMIT 1
+                """, client_id, thread_id)
+        else:
+            row = await conn.fetchrow(
+                "SELECT id, external_ref, locale FROM chat_conversations "
+                "WHERE client_id = $1::uuid AND external_ref = $2", client_id, external_ref)
+    return ({"id": str(row["id"]), "external_ref": row["external_ref"], "locale": row["locale"]}
+            if row else None)
 
 
 async def set_custom(client_id: str, conversation_id: str, custom: dict) -> None:

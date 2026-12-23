@@ -42,7 +42,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import settings as app_settings
-from ..services import (attribution, bot_events, chat, chat_copy, chat_engine_store,
+from ..services import (attribution, bot_events, chat, chat_copy, chat_engine, chat_engine_store,
                         chat_metadata, chat_store, limits, llm,
                         settings_store)
 from ..services.auth import (Principal, assert_expected_tenant, make_token,
@@ -1097,54 +1097,79 @@ async def get_config(p: Principal = Depends(require_chat("chat:turn", "chat:sugg
 # only ever sees a polite refusal string cannot tell them apart or page anybody about them.
 # --------------------------------------------------------------------------- #
 class EventIn(BaseModel):
-    """An event from an integrated bot outside a customer message (docs/BOT_INTEGRATION_GUIDE.md §2)."""
+    """An event from an integrated bot, sent over HTTP (docs/BOT_HANDOVER_GUIDE.md).
+
+    The chat is named by `thread_id` (the bot's own thread, the only name a vendor has for it) or
+    by `conversation_ref` (the chat service's reference)."""
     type: str = Field(max_length=40)
-    conversation_ref: str = Field(min_length=1, max_length=200)
+    conversation_ref: str | None = Field(default=None, max_length=200)
+    thread_id: str | None = Field(default=None, max_length=300)
     reason: str | None = Field(default=None, max_length=200)
     summary: str | None = Field(default=None, max_length=2000)
     goal: str | None = Field(default=None, max_length=200)
     message: str | None = Field(default=None, max_length=2000)
 
 
+# A bot may call this as a tool in the middle of its own work: the written summary is worth a few
+# seconds of its time, not twenty. Without it the operator gets the customer's last messages.
+EVENT_SUMMARY_MAX_S = 8.0
+
+
 @router.post("/events")
 async def post_event(
     body: EventIn,
-    p: Principal = Depends(require_chat("chat:answer")),
+    p: Principal = Depends(require_chat("chat:event", "chat:answer")),
     x_cq_expect_tenant: str | None = Header(default=None, alias="X-CQ-Expect-Tenant"),
 ):
-    """The bot hands a chat to a person NOW, outside a turn (`type: "handover"`).
+    """The bot hands a chat to a person (`type: "handover"`), at any moment.
 
-    CQ writes the operator summary (unless the bot sent one) and calls SwiftChat's inbound
-    events endpoint; SwiftChat runs the same hand-over as `handoff.recommended`. Idempotent: a
-    chat already handed over answers `noop`. In a turn, do not call this: put the signal in
-    the answer (socket event / `handoff` action), which needs no second request.
+    While the bot is still answering this chat's message, the event joins that answer (`accepted`):
+    the customer gets the reply and then the operator, and nothing is sent to the chat service
+    behind the answer's back. Otherwise CQ writes the operator summary (unless the bot sent one)
+    and calls SwiftChat's inbound events endpoint, which runs the same hand-over as
+    `handoff.recommended`. Idempotent: a chat already handed over answers `noop`.
     """
     assert_expected_tenant(p, x_cq_expect_tenant)
     if body.type != "handover":
         return _err(400, "Unsupported event type.", "unsupported_event")
+    ref, thread = (body.conversation_ref or "").strip(), (body.thread_id or "").strip()
+    if not ref and not thread:
+        return _err(400, "thread_id or conversation_ref is required.", "missing_conversation")
     client_id = str(p.client_id)
-    conversation_id = await chat_store.find_conversation(client_id, body.conversation_ref)
-    if conversation_id is None:
+    found = await chat_store.find_conversation(client_id, external_ref=ref or None,
+                                               thread_id=None if ref else thread)
+    if found is None:
         return _err(404, "Conversation not found.", "conversation_not_found")
-    reason = (body.reason or "").strip() or "bot_handover"
-    summary, goal = (body.summary or "").strip(), (body.goal or "").strip()
-    if not summary:
-        try:
-            cfg = await chat_store.get_chat_config(p.client_id)
-            ctx = await _build_context(client_id, conversation_id, f"ev_{uuid.uuid4().hex}",
-                                       None, MODE_AUTOPILOT, p.integration_id, cfg,
-                                       conversation_ref=body.conversation_ref,
-                                       turn_id=None)   # no customer message caused this call
+    event = {"reason": (body.reason or "").strip() or "bot_handover",
+             "message": (body.message or "").strip(),
+             "goal": chat.internal_note(body.goal, 200),
+             "summary": chat.internal_note(body.summary)}
+    if chat_engine.note_handover(client_id, found["id"], event):
+        return {"ok": True, "result": "accepted"}
+
+    ctx = None
+    try:
+        cfg = await chat_store.get_chat_config(p.client_id)
+        ctx = await _build_context(client_id, found["id"], f"ev_{uuid.uuid4().hex}",
+                                   found["locale"], MODE_AUTOPILOT, p.integration_id, cfg,
+                                   conversation_ref=found["external_ref"],
+                                   turn_id=None)   # no customer message caused this call
+        event["message"] = chat.event_message(ctx, event["message"])
+        if not event["summary"]:
             made = await asyncio.wait_for(
-                chat._handoff_with_summary("engine_handoff:event", ctx, {}), timeout=20)
-            summary = str(made.get("summary") or "")
-            goal = goal or str(made.get("goal") or "")
-        except Exception as exc:  # noqa: BLE001 — a hand-over never waits on its summary
-            log.info("event hand-over without a written summary (client=%s): %s",
-                     client_id, type(exc).__name__)
-    sent = await bot_events.send_handover(client_id, {
-        "conversation_ref": body.conversation_ref, "reason": reason, "summary": summary,
-        "goal": goal, "message": body.message})
+                chat._handoff_with_summary("engine_handoff:event", ctx, {}),
+                timeout=EVENT_SUMMARY_MAX_S)
+            event["summary"] = str(made.get("summary") or "")
+            event["goal"] = event["goal"] or str(made.get("goal") or "")
+    except Exception as exc:  # noqa: BLE001 — a hand-over never waits on its summary
+        log.info("event hand-over without a written summary (client=%s): %s",
+                 client_id, type(exc).__name__)
+        if ctx is None:
+            event["message"] = ""       # unchecked words never reach a customer
+        elif not event["summary"]:
+            event["summary"] = str(chat._handoff("", ctx).get("summary") or "")
+    sent = await bot_events.send_handover(
+        client_id, {"conversation_ref": found["external_ref"], **event})
     if sent["ok"]:
         return {"ok": True, "result": sent["result"]}
     code = sent["code"]

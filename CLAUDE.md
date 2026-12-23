@@ -479,6 +479,15 @@ One principal resolver produces `superadmin | tenant | anonymous`:
   `POST /api/cq/inbound/events` (3 attempts on network/5xx, never on 4xx) with the address and
   `cqi_` key saved in console *Bot control* (`app_settings 'chat_callback'`, key sealed, never
   returned). Not built: a socket kept open after the turn to catch late events.
+  **2026-12-23, made usable for a vendor** (contract: `docs/BOT_HANDOVER_GUIDE.md` + `.ka.md`): the
+  HTTP event names the chat by the vendor's own `thread_id` (a vendor never had our
+  `conversation_ref`); a vendor's key holds the scope `chat:event` and nothing else (never give a
+  vendor `chat:answer`); an event that comes WHILE the engine is answering joins that answer
+  (`chat_engine.note_handover`, result `accepted`), because sent on at once Swift Chat would leave
+  the bot and drop the reply on its way; on the socket the event counts before, in, or right behind
+  the assistant message, and nothing after it (an error frame, a slow close) loses it; the bot's
+  `goal` and `summary` reach the operator; closing words over HTTP pass the same checks as a
+  reply, and the customer always gets some.
   While Briano is the saved engine, the BOT tab folds CQ's own answer settings (persona,
   refusal, retrieval, answer policy, hours, off-topic) into a closed section and keeps what
   CQ still applies to Briano (greeting — CQ Chat shows it when a chat opens — languages,
