@@ -79,7 +79,7 @@ SETTINGS_DEFAULTS: dict = {
     # The model name usage rows carry, so /usage can price Briano calls.
     "model_label": "briano",
     # {Briano metadata key: name of the custom parameter the customer's website passes}. The value
-    # goes to Briano unchanged when a thread is created and is never stored (services/
+    # goes to Briano (a number as text) when a thread is created and is never stored (services/
     # chat_metadata.py). {} = send nothing. Briano names only `token`, "the user's token".
     "metadata_map": {"token": "token"},
 }

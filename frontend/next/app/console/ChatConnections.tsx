@@ -38,6 +38,7 @@ const CRED_SCOPES: readonly (readonly [string, string])[] = [
   ['chat:suggest', 'cred.scope.suggest'],
   ['chat:answer', 'cred.scope.answer'],
   ['chat:sync', 'cred.scope.sync'],
+  ['chat:event', 'cred.scope.event'],
   ['kb:ask', 'cred.scope.kbask'],
 ];
 
@@ -488,7 +489,7 @@ function CreateBody({
 }) {
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<Record<string, boolean>>(
-    () => Object.fromEntries(CRED_SCOPES.map(([s]) => [s, true])),
+    () => Object.fromEntries(CRED_SCOPES.map(([s]) => [s, s !== 'chat:event'])),
   );
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);

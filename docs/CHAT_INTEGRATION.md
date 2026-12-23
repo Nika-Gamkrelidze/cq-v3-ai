@@ -148,7 +148,8 @@ cqi_<key_id>.<secret>
 ```
 
 - `key_id` is a public lookup handle; `secret` is 256 bits of CSPRNG.
-- **Scopes** are fixed at issuance from `chat:turn`, `chat:suggest`, `chat:answer`, `chat:sync`.
+- **Scopes** are fixed at issuance from `chat:turn`, `chat:suggest`, `chat:answer`, `chat:sync`
+  (and `chat:event`, for a bot vendor's key only: §5.2b).
   Ask for **all four**. `kb:write`, `kb:delete`, `scoring:write` and `admin:*` can never be
   issued to an integration, so this key can never write to a KB.
 - **Tenants are granted to the credential one at a time** (superadmin, `POST
@@ -561,19 +562,27 @@ current set on every request**, and CQ hands the ones the workspace maps to the 
 { "conversation_ref": "c-1", "content": "…", "metadata": { "token": "usr_…", "name": "Nino" } }
 ```
 
+* **Optional, all of it.** A workspace whose website passes nothing sends no `metadata`, and chats work
+  exactly as without this feature. A mapped value that is absent, null, blank or `false` is left out, and with
+  none left Briano's request carries no `metadata` key.
 * **Shape and limits** (the same as SwiftChat's): an object of up to 50 keys, keys of 1 to 64
-  characters, texts up to 2,000 characters, nested objects and arrays up to depth 4, 16 KB in all.
+  characters, texts up to 8,192 characters (a signed token can be long), nested objects and arrays up
+  to depth 4, 16 KB in all.
   A breach is `422 invalid_metadata` with the reason, and nothing is stored.
 * **Replace, never merge.** A request that carries `metadata` replaces the stored set; `{}` clears it.
   On `/turns` an absent field changes nothing (a mirrored operator message carries none). On
   **`/answer` an absent field means the empty set**: SwiftChat leaves `metadata` out after the
   website cleared the values (a logout), and that must reach the engine.
 * **Briano.** The workspace's `metadata_map` (engine card, default `{"token": "token"}`) says which
-  Briano key is filled by which parameter. Those values go to Briano, unchanged, as `metadata` when a
-  thread is created: `{"provider": "gpi", "metadata": {"token": "<the user's token>"}}`. Briano takes
+  Briano key is filled by which parameter. Those values go to Briano as `metadata` when a thread is
+  created: `{"provider": "gpi", "metadata": {"token": "<the user's token>"}}`. A text goes unchanged;
+  a number goes as text (`1042` as `"1042"`), because Briano documents the token as a string. If the
+  website passes parameters but none of the mapped ones, CQ logs a warning with the names. Briano takes
   metadata only at creation, so when the mapped values differ from those the open thread was
   created with (login, logout, another account) CQ retires the thread and the next message opens a
-  new one; Briano starts that thread fresh, CQ keeps the history. Other parameters are not sent.
+  new one; Briano starts that thread fresh, CQ keeps the history. So a token that is renewed during
+  the visit makes Briano forget the conversation at every renewal: the website should pass a value
+  that stays the same while the user is signed in. Other parameters are not sent.
 * **The mapped value is a secret.** It is never stored or logged and is scrubbed from error texts;
   CQ keeps only an HMAC fingerprint of what the thread was created with. Send it with every request.
 * **Everything else is stored** on the conversation (removed by the GDPR purge), shown to CQ's own
@@ -583,15 +592,20 @@ current set on every request**, and CQ hands the ones the workspace maps to the 
   the engine (Briano) must validate the token, and the site should pass an unguessable token, not
   a guessable ID.
 
-### 5.2b `POST /v1/chat/events` — scope `chat:answer` — a bot's hand-over outside a turn
+### 5.2b `POST /v1/chat/events` — scope `chat:event` (or `chat:answer`) — a bot's hand-over over HTTP
 
-`{"type": "handover", "conversation_ref", "reason"?, "summary"?, "goal"?, "message"?}`. CQ writes the
-operator summary when none is sent and calls the chat service's `POST /api/cq/inbound/events`
-(address and key: console *Bot control*, saved once for the platform). `200 {"ok": true, "result":
-"handed_off" | "noop"}`; `404 conversation_not_found`, `400 unsupported_event`, `409
-callback_not_configured`, `502 callback_failed`. Inside a turn the same signal arrives as a
-`handoff` in the answer envelope and needs no second call. Contract for bot vendors:
-`docs/BOT_INTEGRATION_GUIDE.md`.
+`{"type": "handover", "thread_id" | "conversation_ref", "reason"?, "summary"?, "goal"?, "message"?}`.
+A bot vendor names the chat by its own `thread_id` (the conversation's current engine thread); the
+chat service may name it by `conversation_ref`. A vendor's key holds `chat:event` only.
+
+While the engine is still answering that conversation, the event joins the answer (`200
+{"ok": true, "result": "accepted"}`): it leaves in the `/answer` envelope as `handoff`, and no
+callback is made. Otherwise CQ checks the `message` like any reply (its standard notice when there is
+none), writes the operator summary when none is sent (at most 8 s) and calls the chat service's `POST
+/api/cq/inbound/events` (address and key: console *Bot control*, saved once for the platform): `200
+{"ok": true, "result": "handed_off" | "noop"}`. Errors: `400 unsupported_event`, `400
+missing_conversation`, `404 conversation_not_found`, `409 callback_not_configured`, `502
+callback_failed`. Contract for bot vendors: `docs/BOT_HANDOVER_GUIDE.md` (and `.ka.md`).
 
 ### 5.3 `POST /v1/chat/turns` — scope `chat:turn` — **202** — the copilot ingest
 

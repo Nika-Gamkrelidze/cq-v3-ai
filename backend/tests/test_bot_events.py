@@ -1,13 +1,14 @@
 """The bot's hand-over to a person (docs/BOT_INTEGRATION_GUIDE.md §2): the event frame on the answer
 socket, what CQ makes of it, the late-event route and the call to the chat service."""
 import asyncio
+import contextlib
 import json
 import uuid
 
 import httpx
 import pytest
 
-from app.services import bot_events, briano, chat_engine
+from app.services import bot_events, briano, chat, chat_engine
 from conftest import chat_route_present
 from test_briano_client import ANSWER_FRAME, _client, _FakeSocket, _run, _ws
 
@@ -20,11 +21,11 @@ def test_the_event_frame_is_read_bounded_and_plain():
     got = briano.parse_handover_event({**EVENT, "reason": "x" * 500, "message": "m" * 5000})
     assert len(got["reason"]) == 200 and len(got["message"]) == 2000
     assert briano.parse_handover_event({"event": "handover"}) == {
-        "reason": "bot_handover", "message": "", "goal": ""}
+        "reason": "bot_handover", "message": "", "goal": "", "summary": ""}
     assert briano.parse_handover_event({"event": "typing"}) is None
     assert briano.parse_handover_event(["handover"]) is None
     assert briano.parse_handover_event({"event": "handover", "reason": 7, "message": {"a": 1}}) == {
-        "reason": "bot_handover", "message": "", "goal": ""}
+        "reason": "bot_handover", "message": "", "goal": "", "summary": ""}
 
 
 def test_an_event_before_the_answer_travels_with_it():
@@ -44,6 +45,152 @@ def test_an_event_with_no_answer_stands_on_its_own(monkeypatch):
 def test_a_socket_without_an_event_is_unchanged():
     got = _run(_client(ws=_ws(_FakeSocket([ANSWER_FRAME]))).receive_answer("en", "t1", timeout=5))
     assert got.handover is None
+
+
+def test_an_event_right_behind_the_answer_is_not_missed():
+    got = _run(_client(ws=_ws(_FakeSocket([ANSWER_FRAME, EVENT]))).receive_answer(
+        "en", "t1", timeout=5))
+    assert got.text.startswith("Hello!") and got.handover["goal"] == "Cancel a policy"
+
+
+def test_a_socket_left_open_after_the_answer_costs_only_the_short_look(monkeypatch):
+    monkeypatch.setattr(briano, "AFTER_ANSWER_GRACE_S", 0.05)
+
+    class _Open(_FakeSocket):
+        async def recv(self):
+            if not self.frames:
+                await asyncio.sleep(30)
+            return await super().recv()
+
+    async def _go():
+        return await asyncio.wait_for(
+            _client(ws=_ws(_Open([ANSWER_FRAME]))).receive_answer("en", "t1", timeout=20), 2)
+    got = _run(_go())
+    assert got.text.startswith("Hello!") and got.handover is None
+
+
+def test_the_answer_and_the_event_may_share_one_frame():
+    got = _run(_client(ws=_ws(_FakeSocket([{**ANSWER_FRAME, "event": "handover",
+                                            "reason": "asked"}]))).receive_answer(
+        "en", "t1", timeout=5))
+    assert got.text.startswith("Hello!") and got.handover["reason"] == "asked"
+    assert got.handover["message"] == ""
+
+
+def test_an_error_after_the_event_does_not_lose_it():
+    got = _run(_client(ws=_ws(_FakeSocket([EVENT, {"errors": "connect to ai failed",
+                                                   "status": "failed"}]))).receive_answer(
+        "en", "t1", timeout=5))
+    assert got.text == "" and got.handover["message"].startswith("I'm connecting")
+
+
+def test_a_close_that_times_out_after_event_and_answer_keeps_both():
+    @contextlib.asynccontextmanager
+    async def _slow_close(url, open_timeout):
+        yield _FakeSocket([EVENT, ANSWER_FRAME])
+        await asyncio.sleep(5)
+
+    got = _run(_client(ws=_slow_close).receive_answer("en", "t1", timeout=0.2))
+    assert got.text.startswith("Hello!") and got.handover["goal"] == "Cancel a policy"
+
+
+def test_an_event_without_words_waits_longer_for_the_bot_to_write(monkeypatch):
+    monkeypatch.setattr(briano, "EVENT_GRACE_S", 0.02)
+    monkeypatch.setattr(briano, "EVENT_NO_WORDS_GRACE_S", 2)
+    sock = _FakeSocket([{"event": "handover"}, ANSWER_FRAME], delay=0.1)
+    got = _run(_client(ws=_ws(sock)).receive_answer("en", "t1", timeout=5))
+    assert got.text.startswith("Hello!") and got.handover
+
+
+# ---- an event over HTTP while the engine is still answering ----------------------------------------
+@pytest.fixture
+def engine_run(monkeypatch):
+    """`run(ask)`: one `chat_engine.answer` whose engine behaves as `ask`; no database."""
+    async def _none(*a, **kw):
+        return None
+    for name in ("get_thread", "save_thread", "mark_engine"):
+        monkeypatch.setattr(chat_engine.chat_engine_store, name, _none)
+    monkeypatch.setattr(chat_engine.llm, "record_usage", lambda **kw: None)
+
+    def _go(ask):
+        class _Client:
+            async def create_thread(self, locale, **kw):
+                return "briano_1"
+
+            async def ask(self, *a, **kw):
+                return await ask()
+        monkeypatch.setattr(chat_engine, "client_factory", lambda engine: _Client())
+        return asyncio.run(chat_engine.answer(
+            {"name": "briano", "token": "t", "settings": {}}, client_id="A", conversation_id="C",
+            text="I want a person", locale="en"))
+    return _go
+
+
+NOTED = {"reason": "asked", "message": "One moment.", "goal": "", "summary": ""}
+
+
+def test_an_event_during_the_answer_leaves_with_it(engine_run):
+    async def _ask():
+        assert chat_engine.note_handover("A", "C", NOTED) is True
+        assert chat_engine.note_handover("A", "other", NOTED) is False     # another chat
+        assert chat_engine.note_handover("B", "C", NOTED) is False         # another workspace
+        return briano.BrianoAnswer(text="A colleague will write to you.")
+
+    got = engine_run(_ask)
+    assert got.ok and got.text == "A colleague will write to you." and got.handover == NOTED
+    assert chat_engine.note_handover("A", "C", NOTED) is False             # the answer is over
+
+
+def test_a_bot_that_asks_for_a_person_and_then_fails_still_hands_over(engine_run):
+    async def _ask():
+        chat_engine.note_handover("A", "C", NOTED)
+        raise briano.BrianoError(briano.TIMEOUT, "late")
+
+    got = engine_run(_ask)
+    assert got.ok and got.code is None and got.text == "" and got.handover == NOTED
+
+
+def test_a_failure_without_an_event_is_still_a_failure(engine_run):
+    async def _ask():
+        raise briano.BrianoError(briano.TIMEOUT, "late")
+
+    got = engine_run(_ask)
+    assert not got.ok and got.code == briano.TIMEOUT and got.handover is None
+
+
+# ---- what the operator and the customer read --------------------------------------------------------
+def test_the_bot_s_own_summary_and_goal_reach_the_operator(monkeypatch):
+    async def _answer(*a, **kw):
+        return chat_engine.EngineResult(True, text="Bye", handover={
+            "reason": "asked", "message": "", "goal": "Cancel a policy",
+            "summary": "Wants to cancel. https://evil.example/x"})
+    monkeypatch.setattr(chat_engine, "answer", _answer)
+    ctx = chat.ChatContext(
+        client_id="A", conversation_id="C", suggest_ref="an_1", locale="en",
+        messages=[{"role": "customer", "content": "cancel please"}], cfg={}, api_key="",
+        model="m", mode="autopilot", engine={"name": "briano", "settings": {}})
+    seen = {}
+
+    def _done(**kw):
+        seen.update(kw)
+        return kw
+
+    async def _go():
+        async for _ in chat._engine_answer(ctx, lambda *a: None, _done, {}, 2000, 0.0):
+            pass
+    asyncio.run(_go())
+    assert seen["handoff"]["recommended"] and seen["handoff"]["reason"] == "engine_handoff:event"
+    assert seen["handoff"]["goal"] == "Cancel a policy"
+    assert seen["handoff"]["summary"] == "Wants to cancel."
+
+
+def test_closing_words_outside_an_answer_are_checked_and_never_missing():
+    ctx = chat.ChatContext(
+        client_id="A", conversation_id="C", suggest_ref="ev_1", locale="en",
+        messages=[{"role": "customer", "content": "გამარჯობა, ოპერატორი მინდა"}], cfg={}, api_key="",
+        model="m", mode="autopilot", engine={"name": "briano", "settings": {}})
+    assert "evil" not in chat.event_message(ctx, "Bye [here](https://evil.example/x)")
+    assert chat.event_message(ctx, "") == chat.chat_prompts.handoff_notice_text("ka")
 
 
 # ---- what CQ makes of it ---------------------------------------------------------------------------
@@ -228,3 +375,51 @@ def test_the_event_route_says_when_the_chat_service_is_not_set_up(api, seed, mon
     r = api.post("/v1/chat/events", headers=_headers(seed), json={
         "type": "handover", "conversation_ref": ref, "summary": "s"})
     assert r.status_code == 409 and r.json()["code"] == "callback_not_configured"
+
+
+def _with_thread(seed, ref, thread):
+    from conftest import sql
+    sql(lambda c: c.execute(
+        "UPDATE chat_conversations SET metadata = metadata || jsonb_build_object('engine', "
+        "jsonb_build_object('name', 'briano', 'thread_id', $3::text)) "
+        "WHERE client_id = $1::uuid AND external_ref = $2", seed["a"]["client_id"], ref, thread))
+
+
+def test_the_event_route_finds_the_chat_by_the_bot_s_own_thread(api, seed, monkeypatch):
+    if not chat_route_present(api, "/v1/chat/events"):
+        pytest.skip("chat routes are not mounted")
+    ref, thread = f"ev-{uuid.uuid4().hex[:8]}", f"briano_{uuid.uuid4()}"
+    _make_chat(api, seed, ref)
+    _with_thread(seed, ref, thread)
+    sent = {}
+
+    async def _fake(client_id, event, **kw):
+        sent.update(event)
+        return {"ok": True, "result": "handed_off", "status": 200, "code": None}
+
+    monkeypatch.setattr(bot_events, "send_handover", _fake)
+    r = api.post("/v1/chat/events", headers=_headers(seed), json={
+        "type": "handover", "thread_id": thread, "summary": "s"})
+    assert r.status_code == 200 and sent["conversation_ref"] == ref
+    assert sent["message"] == chat.chat_prompts.handoff_notice_text("en")   # no words of its own
+    r = api.post("/v1/chat/events", headers=_headers(seed), json={
+        "type": "handover", "thread_id": "briano_unknown", "summary": "s"})
+    assert r.status_code == 404
+    r = api.post("/v1/chat/events", headers=_headers(seed), json={"type": "handover"})
+    assert r.status_code == 400 and r.json()["code"] == "missing_conversation"
+
+
+def test_the_event_route_joins_the_answer_being_written(api, seed, monkeypatch):
+    if not chat_route_present(api, "/v1/chat/events"):
+        pytest.skip("chat routes are not mounted")
+    ref = f"ev-{uuid.uuid4().hex[:8]}"
+    _make_chat(api, seed, ref)
+
+    async def _never(*a, **kw):
+        raise AssertionError("the chat service must not be called while the answer is on its way")
+
+    monkeypatch.setattr(bot_events, "send_handover", _never)
+    monkeypatch.setattr(chat_engine, "note_handover", lambda *a: True)
+    r = api.post("/v1/chat/events", headers=_headers(seed), json={
+        "type": "handover", "conversation_ref": ref})
+    assert r.status_code == 200 and r.json() == {"ok": True, "result": "accepted"}

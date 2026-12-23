@@ -2,9 +2,10 @@
 
 Inside a turn the bot's hand-over reaches SwiftChat in the /answer envelope (`handoff`). A bot
 that decides later (a socket event after the turn closed, a back-office process) calls CQ's
-`POST /v1/chat/events`; CQ writes the summary and calls SwiftChat's
+`POST /v1/chat/events`; unless the engine is answering that chat right now
+(`chat_engine.note_handover`), CQ writes the summary and calls SwiftChat's
 `POST /api/cq/inbound/events` (swiftchat-server/docs/BOT_HANDOVER.md). Contract for vendors:
-docs/BOT_INTEGRATION_GUIDE.md.
+docs/BOT_HANDOVER_GUIDE.md.
 
 The address and key CQ uses to call SwiftChat are one platform setting (`app_settings
 'chat_callback'`, key sealed, never returned): SwiftChat accepts the same `cqi_` key it uses

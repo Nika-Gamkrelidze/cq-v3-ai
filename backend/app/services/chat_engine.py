@@ -94,6 +94,24 @@ client_factory: Callable[[dict], briano.BrianoClient] = _briano_client
 # --- one message at a time per conversation --------------------------------------------------------
 # key -> [lock, users]; an entry lives only while someone holds or waits for it.
 _LOCKS: dict[tuple[str, str], list] = {}
+# key -> {} or {"event": …}, only while a message of that conversation is WITH the engine: where a
+# hand-over that comes in over HTTP in the meantime is left (`note_handover`).
+_ANSWERING: dict[tuple[str, str], dict] = {}
+
+
+def note_handover(client_id: str, conversation_id: str, event: dict) -> bool:
+    """Attach `event` to the answer being written for this conversation; False when none is.
+
+    An agent that calls CQ's `POST /v1/chat/events` as a tool does so in the middle of its own
+    answer. Passed on to Swift Chat at that moment, the chat would leave the bot and the reply on
+    its way would be thrown away there. Kept here it leaves WITH the reply, exactly like the event
+    on the socket, and needs no callback address. In-process on purpose: the API runs one uvicorn
+    worker (the same constraint as `_LOCKS`)."""
+    box = _ANSWERING.get((str(client_id), str(conversation_id)))
+    if box is None:
+        return False
+    box["event"] = event
+    return True
 
 
 @contextlib.asynccontextmanager
@@ -108,9 +126,11 @@ async def _one_at_a_time(key: tuple[str, str], timeout: float):
         except TimeoutError:
             raise briano.BrianoError(
                 BUSY, "An earlier message of this conversation is still with the engine.") from None
+        box = _ANSWERING[key] = {}
         try:
-            yield
+            yield box
         finally:
+            _ANSWERING.pop(key, None)
             entry[0].release()
     finally:
         entry[1] -= 1
@@ -162,9 +182,9 @@ async def answer(engine: dict, *, client_id: str, conversation_id: str, text: st
     """One customer message through the workspace's engine. Never raises.
 
     `metadata` is the customer's current custom parameters as the website passed them (None =
-    none). The workspace's `metadata_map` picks what goes to Briano, unchanged, when a thread is
-    created; a thread created for other values is retired and a new one opened, so a person who
-    logs in or out mid-chat never talks on the previous identity's thread.
+    none). The workspace's `metadata_map` picks what goes to Briano when a thread is created; a
+    thread created for other values is retired and a new one opened, so a person who logs in
+    or out mid-chat never talks on the previous identity's thread.
 
     After a failure the conversation is marked as served by the engine (the curation miner's
     signal), and — unless the failure proves the message never reached Briano — its thread is
@@ -193,9 +213,10 @@ async def answer(engine: dict, *, client_id: str, conversation_id: str, text: st
         return text
     result: EngineResult
     called = False
+    noted: dict = {}
     try:
         async with _one_at_a_time((str(client_id), str(conversation_id)),
-                                  deadline - time.monotonic()):
+                                  deadline - time.monotonic()) as noted:
             called = True
             thread = await chat_engine_store.get_thread(client_id, conversation_id)
             new = False
@@ -203,6 +224,13 @@ async def answer(engine: dict, *, client_id: str, conversation_id: str, text: st
                 thread_id = thread["thread_id"]
                 loc = str(thread.get("locale") or path_locale(settings, locale))
             else:
+                names = chat_metadata.unmapped_names(metadata, settings.get("metadata_map"))
+                if names:
+                    # Otherwise invisible: Briano answers, but does not know who is writing.
+                    log.warning("briano thread without the user's token: client=%s "
+                                "conversation=%s the website passed %r, the workspace sends %r",
+                                client_id, conversation_id, names,
+                                sorted((settings.get("metadata_map") or {}).values()))
                 thread_id, loc = await _new_thread(client, engine, client_id, conversation_id,
                                                    path_locale(settings, locale), deadline,
                                                    metadata=sent, meta=fp)
@@ -240,6 +268,15 @@ async def answer(engine: dict, *, client_id: str, conversation_id: str, text: st
             conversation_id=conversation_id, turn_id=turn_id, suggest_ref=suggest_ref)
     if not result.ok:
         await _mark(engine, client_id, conversation_id, result)
+    event = noted.get("event")
+    if event and not result.handover:
+        if not result.ok:
+            # It asked for a person and then failed to finish its answer: that is a hand-over with
+            # the event's own words, not an engine failure.
+            log.info("engine %s asked for a person, then failed (%s) conversation=%s",
+                     engine.get("name"), result.code, conversation_id)
+            result.ok, result.code, result.message = True, None, ""
+        result.handover = event
     return result
 
 

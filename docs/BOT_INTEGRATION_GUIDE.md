@@ -150,49 +150,13 @@ The web chat widget draws all four. WhatsApp, Messenger and Instagram show the t
 
 ## 2. Handing the chat to a person
 
-When your bot decides the conversation should end and an operator should take over, it sends **one
-event**. The bot then stops receiving the chat: Swift Chat puts the chat in the operator queue, the
-operator sees a summary, and CQ never sends your bot another message of it.
+When your bot decides that an operator should take over, it sends **one event**: a
+`{"event": "handover"}` frame on the thread's WebSocket while it is answering, or a
+`POST {CQ}/v1/chat/events` naming your own `thread_id` at any moment. The bot then stops receiving
+the chat, and the operator sees a summary.
 
-### 2.1 On the answer socket (while answering a message)
-
-Send this frame on the thread's WebSocket, **before** the assistant message or instead of it:
-
-```json
-{"event": "handover", "reason": "customer_requested", "message": "I'm connecting you with a colleague.", "goal": "Cancel a policy"}
-```
-
-* `event` is exactly `handover`. All other fields are optional.
-* `message`: your closing words to the customer (2000). If the assistant message that follows has
-  text, that text is shown and `message` is ignored. If nothing follows within 3 seconds, `message`
-  is the reply. If both are empty CQ sends its own standard hand-over notice.
-* `reason`: free text for the log (200). `goal`: what the customer wanted (200).
-* CQ writes the operator's summary itself from the conversation.
-
-An event sent after the assistant message was delivered is not seen on the socket. Use 2.2.
-
-### 2.2 At any time, over HTTP
-
-For a hand-over that is not tied to a message you are answering:
-
-```
-POST {CQ}/v1/chat/events
-X-CQ-Key: cqi_…          the integration key CQ gave the bot (scope chat:answer)
-X-CQ-Tenant: <workspace id>
-X-CQ-Expect-Tenant: <workspace id>
-```
-```json
-{"type": "handover", "conversation_ref": "<the chat's reference>", "reason": "…", "message": "…",
- "summary": "…", "goal": "…"}
-```
-
-* `conversation_ref` is the reference CQ gave your bot for the chat. Required. `summary` is
-  optional: when it is absent CQ writes one.
-* `200 {"ok": true, "result": "handed_off"}`: the chat is with the operators now.
-  `{"result": "noop"}`: it was already with a person; nothing was sent twice.
-* `404 conversation_not_found`, `400 unsupported_event`, `409 callback_not_configured` (CQ's operator
-  has not yet entered the chat service's address), `502 callback_failed` (retry later).
-* Safe to retry on a network error or 5xx.
+The fields, answers and rules are in **[BOT_HANDOVER_GUIDE.md](BOT_HANDOVER_GUIDE.md)**
+(ქართულად: [BOT_HANDOVER_GUIDE.ka.md](BOT_HANDOVER_GUIDE.ka.md)).
 
 ---
 
